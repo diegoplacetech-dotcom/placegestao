@@ -52,6 +52,23 @@ type Product = {
   stock: number;
   min_stock: number;
   sale_price: number;
+  cost_price: number;
+  barcode: string | null;
+  brand: string | null;
+  model: string | null;
+  unit: string;
+  tax_unit: string;
+  tax_conversion_factor: number;
+  ncm: string | null;
+  cest: string | null;
+  icms_origin: number | null;
+  icms_cst: string | null;
+  icms_csosn: string | null;
+  ipi_cst: string | null;
+  pis_cst: string | null;
+  cofins_cst: string | null;
+  ibs_cbs_cst: string | null;
+  cclasstrib: string | null;
 };
 type Profile = {
   id: string;
@@ -229,7 +246,7 @@ function App() {
     setError("");
     const [customerResult, productResult, teamResult] = await Promise.all([
       supabase.from("customers").select("id,name,phone,email,customer_type,tax_id,trade_name,created_at").order("created_at", { ascending: false }),
-      supabase.from("products").select("id,name,sku,category,stock,min_stock,sale_price").order("name"),
+      supabase.from("products").select("id,name,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
       supabase.from("profiles").select("id,full_name,role,created_at").order("created_at"),
     ]);
     const issue = customerResult.error ?? productResult.error ?? teamResult.error;
@@ -340,7 +357,8 @@ function App() {
     const value = query.trim().toLocaleLowerCase("pt-BR");
     if (!value) return products;
     return products.filter((product) =>
-      [product.name, product.sku, product.category].some((field) => field.toLocaleLowerCase("pt-BR").includes(value)),
+      [product.name, product.sku, product.category, product.barcode ?? "", product.ncm ?? "", product.cest ?? ""]
+        .some((field) => field.toLocaleLowerCase("pt-BR").includes(value)),
     );
   }, [products, query]);
   const lowStock = products.filter((product) => product.stock <= product.min_stock);
@@ -432,9 +450,27 @@ function App() {
       return;
     }
 
-    setSaving(true);
     setError("");
     const optionalValue = (field: string) => String(values.get(field) ?? "").trim() || null;
+    const productFiscalCodes = [
+      ["NCM", optionalValue("ncm"), /^\d{8}$/],
+      ["CEST", optionalValue("cest"), /^\d{7}$/],
+      ["CST do ICMS", optionalValue("icms_cst"), /^\d{2}$/],
+      ["CSOSN", optionalValue("icms_csosn"), /^\d{3}$/],
+      ["CST do IPI", optionalValue("ipi_cst"), /^\d{2}$/],
+      ["CST do PIS", optionalValue("pis_cst"), /^\d{2}$/],
+      ["CST do COFINS", optionalValue("cofins_cst"), /^\d{2}$/],
+      ["CST do IBS/CBS", optionalValue("ibs_cbs_cst"), /^\d{3}$/],
+      ["cClassTrib", optionalValue("cclasstrib"), /^\d{6}$/],
+    ] as const;
+    if (modal === "product") {
+      const invalidCode = productFiscalCodes.find(([, code, pattern]) => code !== null && !pattern.test(code));
+      if (invalidCode) {
+        setError(`${invalidCode[0]} deve conter somente números e ter o tamanho indicado.`);
+        return;
+      }
+    }
+    setSaving(true);
     const result = modal === "customer"
       ? await supabase.from("customers").insert({
           name: String(values.get("name") ?? "").trim(),
@@ -456,12 +492,29 @@ function App() {
           ibge_code: optionalValue("ibge_code"),
         })
       : await supabase.from("products").insert({
-          name: String(values.get("name")).trim(),
-          sku: String(values.get("sku")).trim(),
-          category: String(values.get("category")).trim(),
+          name: String(values.get("name") ?? "").trim(),
+          sku: String(values.get("sku") ?? "").trim(),
+          category: String(values.get("category") ?? "").trim(),
           stock: Number(values.get("stock")),
           min_stock: Number(values.get("min_stock")),
           sale_price: Number(values.get("sale_price")),
+          cost_price: Number(values.get("cost_price")),
+          barcode: optionalValue("barcode"),
+          brand: optionalValue("brand"),
+          model: optionalValue("model"),
+          unit: String(values.get("unit") ?? "UN").trim().toUpperCase(),
+          tax_unit: String(values.get("tax_unit") ?? "UN").trim().toUpperCase(),
+          tax_conversion_factor: Number(values.get("tax_conversion_factor")),
+          ncm: optionalValue("ncm"),
+          cest: optionalValue("cest"),
+          icms_origin: optionalValue("icms_origin") === null ? null : Number(values.get("icms_origin")),
+          icms_cst: optionalValue("icms_cst"),
+          icms_csosn: optionalValue("icms_csosn"),
+          ipi_cst: optionalValue("ipi_cst"),
+          pis_cst: optionalValue("pis_cst"),
+          cofins_cst: optionalValue("cofins_cst"),
+          ibs_cbs_cst: optionalValue("ibs_cbs_cst"),
+          cclasstrib: optionalValue("cclasstrib"),
         });
     if (result.error) {
       setError(`Não foi possível salvar: ${result.error.message}`);
@@ -596,8 +649,8 @@ function App() {
           </section>}
 
           {page === "Estoque" && <section className="panel data-panel">
-            <div className="panel-heading"><div><h2>Produtos e peças <span className="heading-count">{products.length}</span></h2><p>Acompanhe disponibilidade, categoria e preço de venda.</p></div><SearchBox value={query} onChange={setQuery} placeholder="Buscar produto ou SKU..." /></div>
-            {filteredProducts.length === 0 ? <EmptyState title={query ? "Nenhum produto encontrado" : "Seu catálogo está vazio"} detail={query ? "Tente buscar por outro nome, categoria ou SKU." : "Cadastre peças e acessórios para acompanhar os níveis de estoque."} action={!query ? <button className="button secondary" onClick={() => setModal("product")}><Icon name="plus" /> Cadastrar produto</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>PRODUTO</th><th>CATEGORIA</th><th>SKU</th><th>ESTOQUE</th><th>PREÇO DE VENDA</th></tr></thead><tbody>{filteredProducts.map((product) => <tr key={product.id}><td><strong>{product.name}</strong></td><td>{product.category}</td><td><span className="sku">{product.sku}</span></td><td><span className={product.stock <= product.min_stock ? "stock-low" : ""}>{product.stock} un.</span>{product.stock <= product.min_stock && <small className="cell-sub">Mínimo: {product.min_stock}</small>}</td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(product.sale_price)}</td></tr>)}</tbody></table></div>}
+            <div className="panel-heading"><div><h2>Produtos e peças <span className="heading-count">{products.length}</span></h2><p>Acompanhe estoque, preços e classificação fiscal dos produtos.</p></div><SearchBox value={query} onChange={setQuery} placeholder="Buscar produto, SKU, GTIN ou NCM..." /></div>
+            {filteredProducts.length === 0 ? <EmptyState title={query ? "Nenhum produto encontrado" : "Seu catálogo está vazio"} detail={query ? "Tente buscar por nome, categoria, SKU, GTIN ou NCM." : "Cadastre peças e acessórios para acompanhar os níveis de estoque."} action={!query ? <button className="button secondary" onClick={() => setModal("product")}><Icon name="plus" /> Cadastrar produto</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>PRODUTO</th><th>CATEGORIA</th><th>SKU / GTIN</th><th>NCM / CEST</th><th>ESTOQUE</th><th>PREÇO DE VENDA</th></tr></thead><tbody>{filteredProducts.map((product) => <tr key={product.id}><td><strong>{product.name}</strong>{(product.brand || product.model) && <small className="cell-sub">{[product.brand, product.model].filter(Boolean).join(" · ")}</small>}</td><td>{product.category}</td><td><span className="sku">{product.sku}</span>{product.barcode && <small className="cell-sub">{product.barcode}</small>}</td><td>{product.ncm || "—"}{product.cest && <small className="cell-sub">{product.cest}</small>}</td><td><span className={product.stock <= product.min_stock ? "stock-low" : ""}>{product.stock} {product.unit}</span>{product.stock <= product.min_stock && <small className="cell-sub">Mínimo: {product.min_stock}</small>}</td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(product.sale_price)}</td></tr>)}</tbody></table></div>}
           </section>}
 
           {page === "Equipe" && <section className="panel data-panel">
@@ -607,7 +660,7 @@ function App() {
         </section>
       </main>
 
-      {modal && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><form className={`modal-card ${modal === "customer" ? "customer-modal" : ""}`} onSubmit={handleSave}>
+      {modal && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><form className={`modal-card ${modal === "customer" ? "customer-modal" : modal === "product" ? "product-modal" : ""}`} onSubmit={handleSave}>
         <div className="modal-heading"><div><span className="eyebrow">CADASTRO</span><h2>{modal === "customer" ? "Novo cliente" : "Novo produto"}</h2></div><button type="button" className="icon-button" aria-label="Fechar" onClick={() => setModal(null)}><Icon name="close" /></button></div>
         {modal === "customer" ? <>
           <input type="hidden" name="customer_type" value={customerDraft.customer_type} />
@@ -678,10 +731,64 @@ function App() {
           </section>
           <p className="fiscal-note">Revise os dados antes de emitir: exigências fiscais variam conforme a operação, a UF, o município e o emissor de notas.</p>
         </> : <>
-          <label>Nome do produto<input name="name" required maxLength={120} placeholder="Ex.: Película iPhone 15" /></label>
-          <div className="form-row"><label>SKU<input name="sku" required maxLength={40} placeholder="PEL-IP15" /></label><label>Categoria<input name="category" required maxLength={60} placeholder="Acessórios" /></label></div>
-          <div className="form-row"><label>Quantidade<input name="stock" type="number" required min="0" step="1" defaultValue="0" /></label><label>Estoque mínimo<input name="min_stock" type="number" required min="0" step="1" defaultValue="2" /></label></div>
-          <label>Preço de venda (R$)<input name="sale_price" type="number" required min="0" step="0.01" placeholder="0,00" /></label>
+          <section className="form-section">
+            <div className="form-section-heading"><h3>Identificação do produto</h3><span>Dados comerciais e de rastreio</span></div>
+            <div className="customer-grid">
+              <label className="span-2">Nome do produto<input name="name" required maxLength={120} placeholder="Ex.: Película para iPhone 15" /></label>
+              <label>SKU<input name="sku" required maxLength={40} placeholder="PEL-IP15" /></label>
+              <label>Categoria<input name="category" required maxLength={60} placeholder="Acessórios" /></label>
+              <label>GTIN / EAN <span className="optional">(opcional)</span><input name="barcode" inputMode="numeric" maxLength={14} pattern="([0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14})" title="Use um GTIN de 8, 12, 13 ou 14 dígitos." placeholder="Código de barras" /></label>
+              <label>Marca <span className="optional">(opcional)</span><input name="brand" maxLength={80} placeholder="Marca do produto" /></label>
+              <label>Modelo <span className="optional">(opcional)</span><input name="model" maxLength={80} placeholder="Modelo ou referência" /></label>
+            </div>
+          </section>
+          <section className="form-section">
+            <div className="form-section-heading"><h3>Estoque e comercial</h3><span>Unidades e valores do produto</span></div>
+            <div className="customer-grid">
+              <label>Quantidade em estoque<input name="stock" type="number" required min="0" step="1" defaultValue="0" /></label>
+              <label>Estoque mínimo<input name="min_stock" type="number" required min="0" step="1" defaultValue="2" /></label>
+              <label>Unidade de venda<input name="unit" required maxLength={6} defaultValue="UN" placeholder="UN" /></label>
+              <label>Unidade tributável<input name="tax_unit" required maxLength={6} defaultValue="UN" placeholder="UN" /></label>
+              <label>Conversão para unidade tributável<input name="tax_conversion_factor" type="number" required min="0.000001" step="0.000001" defaultValue="1" /></label>
+              <label>Custo de aquisição (R$)<input name="cost_price" type="number" required min="0" step="0.01" defaultValue="0" /></label>
+              <label>Preço de venda (R$)<input name="sale_price" type="number" required min="0" step="0.01" placeholder="0,00" /></label>
+            </div>
+          </section>
+          <section className="form-section">
+            <div className="form-section-heading"><h3>Classificação fiscal atual</h3><span>Preencha conforme orientação contábil</span></div>
+            <div className="customer-grid">
+              <label>NCM <span className="optional">(8 dígitos)</span><input name="ncm" inputMode="numeric" maxLength={8} pattern="[0-9]{8}" title="O NCM deve conter 8 dígitos numéricos." placeholder="00000000" /></label>
+              <label>CEST <span className="optional">(7 dígitos, se aplicável)</span><input name="cest" inputMode="numeric" maxLength={7} pattern="[0-9]{7}" title="O CEST deve conter 7 dígitos numéricos." placeholder="0000000" /></label>
+              <label>Origem da mercadoria
+                <select name="icms_origin" defaultValue="">
+                  <option value="">Não informada</option>
+                  <option value="0">0 — Nacional</option>
+                  <option value="1">1 — Importação direta</option>
+                  <option value="2">2 — Importada, adquirida no mercado interno</option>
+                  <option value="3">3 — Nacional com conteúdo de importação acima de 40%</option>
+                  <option value="4">4 — Nacional, produção conforme processo básico</option>
+                  <option value="5">5 — Nacional com conteúdo de importação até 40%</option>
+                  <option value="6">6 — Importação direta sem similar nacional</option>
+                  <option value="7">7 — Importada, adquirida no mercado interno, sem similar nacional</option>
+                  <option value="8">8 — Nacional com conteúdo de importação acima de 70%</option>
+                </select>
+              </label>
+              <label>CST do ICMS <span className="optional">(2 dígitos)</span><input name="icms_cst" inputMode="numeric" maxLength={2} pattern="[0-9]{2}" title="O CST do ICMS deve conter 2 dígitos." placeholder="00" /></label>
+              <label>CSOSN <span className="optional">(3 dígitos, Simples Nacional)</span><input name="icms_csosn" inputMode="numeric" maxLength={3} pattern="[0-9]{3}" title="O CSOSN deve conter 3 dígitos." placeholder="102" /></label>
+              <label>CST do IPI <span className="optional">(2 dígitos)</span><input name="ipi_cst" inputMode="numeric" maxLength={2} pattern="[0-9]{2}" title="O CST do IPI deve conter 2 dígitos." placeholder="50" /></label>
+              <label>CST do PIS <span className="optional">(2 dígitos)</span><input name="pis_cst" inputMode="numeric" maxLength={2} pattern="[0-9]{2}" title="O CST do PIS deve conter 2 dígitos." placeholder="01" /></label>
+              <label>CST do COFINS <span className="optional">(2 dígitos)</span><input name="cofins_cst" inputMode="numeric" maxLength={2} pattern="[0-9]{2}" title="O CST do COFINS deve conter 2 dígitos." placeholder="01" /></label>
+            </div>
+          </section>
+          <section className="form-section">
+            <div className="form-section-heading"><h3>Reforma Tributária — IBS e CBS</h3><span>Classificação, sem alíquotas predefinidas</span></div>
+            <div className="customer-grid">
+              <label>CST do IBS/CBS <span className="optional">(3 dígitos)</span><input name="ibs_cbs_cst" inputMode="numeric" maxLength={3} pattern="[0-9]{3}" title="O CST do IBS/CBS deve conter 3 dígitos." placeholder="000" /></label>
+              <label>cClassTrib <span className="optional">(6 dígitos)</span><input name="cclasstrib" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" title="O cClassTrib deve conter 6 dígitos." placeholder="000000" /></label>
+            </div>
+            <span className="field-hint">Confira a tabela oficial vigente de <a href="https://dfe-portal.svrs.rs.gov.br/Cff/ClassificacaoTributaria" target="_blank" rel="noreferrer">CST e classificação tributária</a> antes de preencher.</span>
+          </section>
+          <p className="fiscal-note">Os códigos do produto não definem sozinhos a tributação: CFOP, alíquotas, cálculos e regras dependem do regime da empresa, UF, operação e modelo de documento. Este cadastro não emite nem transmite NF-e/NFC-e à SEFAZ; revise os dados com a contabilidade.</p>
         </>}
         {error && <div className="alert error">{error}</div>}
         <div className="modal-actions"><button type="button" className="button secondary" onClick={() => setModal(null)}>Cancelar</button><button className="button primary" disabled={saving || (modal === "customer" && cnpjLookup.status === "loading")}>{saving ? "Salvando…" : cnpjLookup.status === "loading" && modal === "customer" ? "Consultando CNPJ…" : "Salvar cadastro"}</button></div>
