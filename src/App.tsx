@@ -11,7 +11,7 @@ declare global {
   }
 }
 
-type Page = "Visão geral" | "Clientes" | "Estoque" | "Equipe";
+type Page = "Visão geral" | "Clientes" | "Serviços" | "Estoque" | "Equipe";
 type CustomerKind = "individual" | "company";
 type CustomerDraftField = Exclude<keyof CustomerDraft, "customer_type">;
 type Customer = {
@@ -70,6 +70,11 @@ type Product = {
   ibs_cbs_cst: string | null;
   cclasstrib: string | null;
 };
+type Service = {
+  id: string;
+  name: string;
+  price: number;
+};
 type Profile = {
   id: string;
   full_name: string;
@@ -81,7 +86,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const pages: Page[] = ["Visão geral", "Clientes", "Estoque", "Equipe"];
+const pages: Page[] = ["Visão geral", "Clientes", "Serviços", "Estoque", "Equipe"];
 
 function emptyCustomerDraft(): CustomerDraft {
   return {
@@ -186,6 +191,7 @@ function Icon({ name }: { name: string }) {
     home: "M3 10.5 12 3l9 7.5M5 9v11h14V9M9 20v-6h6v6",
     people: "M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm6-7.9a4 4 0 0 1 0 7.8M20 21v-2a4 4 0 0 0-3-3.87",
     box: "m12 3 9 5-9 5-9-5 9-5Zm-9 5v9l9 5 9-5V8m-9 5v9",
+    service: "M9 6.75h6m-6 4.5h6m-6 4.5h3m8.25-9.75A2.25 2.25 0 0 0 18 3.75H6A2.25 2.25 0 0 0 3.75 6v12A2.25 2.25 0 0 0 6 20.25h12A2.25 2.25 0 0 0 20.25 18V6Z",
     team: "M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm7-5h6m-3-3v6",
     search: "m20 20-4.3-4.3M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z",
     plus: "M12 5v14m-7-7h14",
@@ -206,11 +212,12 @@ function App() {
   const [page, setPage] = useState<Page>("Visão geral");
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
   const [team, setTeam] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [modal, setModal] = useState<"customer" | "product" | null>(null);
+  const [modal, setModal] = useState<"customer" | "product" | "service" | null>(null);
   const [saving, setSaving] = useState(false);
   const [customerDraft, setCustomerDraft] = useState<CustomerDraft>(emptyCustomerDraft);
   const [cnpjLookup, setCnpjLookup] = useState<CnpjLookup>({ status: "idle", message: "" });
@@ -244,17 +251,19 @@ function App() {
     if (!supabase || !session) return;
     setLoading(true);
     setError("");
-    const [customerResult, productResult, teamResult] = await Promise.all([
+    const [customerResult, productResult, serviceResult, teamResult] = await Promise.all([
       supabase.from("customers").select("id,name,phone,email,customer_type,tax_id,trade_name,created_at").order("created_at", { ascending: false }),
       supabase.from("products").select("id,name,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
+      supabase.from("services").select("id,name,price").order("name"),
       supabase.from("profiles").select("id,full_name,role,created_at").order("created_at"),
     ]);
-    const issue = customerResult.error ?? productResult.error ?? teamResult.error;
+    const issue = customerResult.error ?? productResult.error ?? serviceResult.error ?? teamResult.error;
     if (issue) {
       setError(`Falha ao carregar os dados: ${issue.message}. Confira se a migração do Supabase foi aplicada.`);
     } else {
       setCustomers(customerResult.data ?? []);
       setProducts(productResult.data ?? []);
+      setServices(serviceResult.data ?? []);
       setTeam(teamResult.data ?? []);
     }
     setLoading(false);
@@ -361,9 +370,14 @@ function App() {
         .some((field) => field.toLocaleLowerCase("pt-BR").includes(value)),
     );
   }, [products, query]);
+  const filteredServices = useMemo(() => {
+    const value = query.trim().toLocaleLowerCase("pt-BR");
+    if (!value) return services;
+    return services.filter((service) => service.name.toLocaleLowerCase("pt-BR").includes(value));
+  }, [services, query]);
   const lowStock = products.filter((product) => product.stock <= product.min_stock);
 
-  function openModal(type: "customer" | "product") {
+  function openModal(type: "customer" | "product" | "service") {
     if (type === "customer") {
       setCustomerDraft(emptyCustomerDraft());
       setCnpjLookup({ status: "idle", message: "" });
@@ -491,7 +505,8 @@ function App() {
           state: optionalValue("state")?.toUpperCase() ?? null,
           ibge_code: optionalValue("ibge_code"),
         })
-      : await supabase.from("products").insert({
+      : modal === "product"
+      ? await supabase.from("products").insert({
           name: String(values.get("name") ?? "").trim(),
           sku: String(values.get("sku") ?? "").trim(),
           category: String(values.get("category") ?? "").trim(),
@@ -515,6 +530,10 @@ function App() {
           cofins_cst: optionalValue("cofins_cst"),
           ibs_cbs_cst: optionalValue("ibs_cbs_cst"),
           cclasstrib: optionalValue("cclasstrib"),
+        })
+      : await supabase.from("services").insert({
+          name: String(values.get("name") ?? "").trim(),
+          price: Number(values.get("price")),
         });
     if (result.error) {
       setError(`Não foi possível salvar: ${result.error.message}`);
@@ -574,10 +593,11 @@ function App() {
     );
   }
 
-  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Estoque: "box", Equipe: "team" };
+  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Serviços: "service", Estoque: "box", Equipe: "team" };
   const pageDescription: Record<Page, string> = {
     "Visão geral": "Acompanhe os números e a rotina da sua loja.",
     Clientes: "Organize os contatos e o histórico de quem confia no seu trabalho.",
+    Serviços: "Cadastre os serviços oferecidos e seus valores.",
     Estoque: "Tenha seus produtos e peças sempre sob controle.",
     Equipe: "Veja quem faz parte da sua operação.",
   };
@@ -613,7 +633,7 @@ function App() {
         <section className="content">
           <div className="page-heading">
             <div><span className="eyebrow">PLACETECH GESTÃO</span><h1>{page}</h1><p>{pageDescription[page]}</p></div>
-            {(page === "Clientes" || page === "Estoque") && <button className="button primary" onClick={() => openModal(page === "Clientes" ? "customer" : "product")}><Icon name="plus" />{page === "Clientes" ? "Novo cliente" : "Novo produto"}</button>}
+            {(page === "Clientes" || page === "Serviços" || page === "Estoque") && <button className="button primary" onClick={() => openModal(page === "Clientes" ? "customer" : page === "Estoque" ? "product" : "service")}><Icon name="plus" />{page === "Clientes" ? "Novo cliente" : page === "Estoque" ? "Novo produto" : "Novo serviço"}</button>}
           </div>
 
           {error && <div className="alert error page-alert"><span>{error}</span><button onClick={() => void loadData()}>Tentar novamente</button></div>}
@@ -648,6 +668,11 @@ function App() {
             {filteredCustomers.length === 0 ? <EmptyState title={query ? "Nenhum cliente encontrado" : "Sua lista de clientes está vazia"} detail={query ? "Tente buscar por outro nome, e-mail, telefone ou documento." : "Cadastre seu primeiro cliente para começar a organizar seus contatos."} action={!query ? <button className="button secondary" onClick={() => openModal("customer")}><Icon name="plus" /> Cadastrar cliente</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>CLIENTE</th><th>CPF/CNPJ</th><th>TELEFONE</th><th>E-MAIL</th><th>CADASTRADO EM</th></tr></thead><tbody>{filteredCustomers.map((customer) => <tr key={customer.id}><td><div className="person-cell"><span className="person-avatar">{customer.name.charAt(0).toUpperCase()}</span><span><strong>{customer.name}</strong><small className="cell-sub">{customer.customer_type === "company" ? customer.trade_name || "Pessoa jurídica" : "Pessoa física"}</small></span></div></td><td>{customer.tax_id ? formatTaxId(customer.tax_id, customer.customer_type) : "—"}</td><td>{customer.phone}</td><td>{customer.email || "—"}</td><td>{new Intl.DateTimeFormat("pt-BR").format(new Date(customer.created_at))}</td></tr>)}</tbody></table></div>}
           </section>}
 
+          {page === "Serviços" && <section className="panel data-panel">
+            <div className="panel-heading"><div><h2>Serviços cadastrados <span className="heading-count">{services.length}</span></h2><p>Gerencie os serviços oferecidos e seus valores, sem controle de estoque.</p></div><SearchBox value={query} onChange={setQuery} placeholder="Buscar serviço..." /></div>
+            {filteredServices.length === 0 ? <EmptyState title={query ? "Nenhum serviço encontrado" : "Nenhum serviço cadastrado"} detail={query ? "Tente buscar por outro nome." : "Cadastre os serviços oferecidos pela sua empresa."} action={!query ? <button className="button secondary" onClick={() => openModal("service")}><Icon name="plus" /> Cadastrar serviço</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>SERVIÇO</th><th>VALOR</th></tr></thead><tbody>{filteredServices.map((service) => <tr key={service.id}><td><strong>{service.name}</strong></td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(service.price)}</td></tr>)}</tbody></table></div>}
+          </section>}
+
           {page === "Estoque" && <section className="panel data-panel">
             <div className="panel-heading"><div><h2>Produtos e peças <span className="heading-count">{products.length}</span></h2><p>Acompanhe estoque, preços e classificação fiscal dos produtos.</p></div><SearchBox value={query} onChange={setQuery} placeholder="Buscar produto, SKU, GTIN ou NCM..." /></div>
             {filteredProducts.length === 0 ? <EmptyState title={query ? "Nenhum produto encontrado" : "Seu catálogo está vazio"} detail={query ? "Tente buscar por nome, categoria, SKU, GTIN ou NCM." : "Cadastre peças e acessórios para acompanhar os níveis de estoque."} action={!query ? <button className="button secondary" onClick={() => setModal("product")}><Icon name="plus" /> Cadastrar produto</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>PRODUTO</th><th>CATEGORIA</th><th>SKU / GTIN</th><th>NCM / CEST</th><th>ESTOQUE</th><th>PREÇO DE VENDA</th></tr></thead><tbody>{filteredProducts.map((product) => <tr key={product.id}><td><strong>{product.name}</strong>{(product.brand || product.model) && <small className="cell-sub">{[product.brand, product.model].filter(Boolean).join(" · ")}</small>}</td><td>{product.category}</td><td><span className="sku">{product.sku}</span>{product.barcode && <small className="cell-sub">{product.barcode}</small>}</td><td>{product.ncm || "—"}{product.cest && <small className="cell-sub">{product.cest}</small>}</td><td><span className={product.stock <= product.min_stock ? "stock-low" : ""}>{product.stock} {product.unit}</span>{product.stock <= product.min_stock && <small className="cell-sub">Mínimo: {product.min_stock}</small>}</td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(product.sale_price)}</td></tr>)}</tbody></table></div>}
@@ -661,7 +686,7 @@ function App() {
       </main>
 
       {modal && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><form className={`modal-card ${modal === "customer" ? "customer-modal" : modal === "product" ? "product-modal" : ""}`} onSubmit={handleSave}>
-        <div className="modal-heading"><div><span className="eyebrow">CADASTRO</span><h2>{modal === "customer" ? "Novo cliente" : "Novo produto"}</h2></div><button type="button" className="icon-button" aria-label="Fechar" onClick={() => setModal(null)}><Icon name="close" /></button></div>
+        <div className="modal-heading"><div><span className="eyebrow">CADASTRO</span><h2>{modal === "customer" ? "Novo cliente" : modal === "product" ? "Novo produto" : "Novo serviço"}</h2></div><button type="button" className="icon-button" aria-label="Fechar" onClick={() => setModal(null)}><Icon name="close" /></button></div>
         {modal === "customer" ? <>
           <input type="hidden" name="customer_type" value={customerDraft.customer_type} />
           <div className="customer-type-switch" role="group" aria-label="Tipo de pessoa">
@@ -730,7 +755,7 @@ function App() {
             </div>
           </section>
           <p className="fiscal-note">Revise os dados antes de emitir: exigências fiscais variam conforme a operação, a UF, o município e o emissor de notas.</p>
-        </> : <>
+        </> : modal === "product" ? <>
           <section className="form-section">
             <div className="form-section-heading"><h3>Identificação do produto</h3><span>Dados comerciais e de rastreio</span></div>
             <div className="customer-grid">
@@ -789,6 +814,9 @@ function App() {
             <span className="field-hint">Confira a tabela oficial vigente de <a href="https://dfe-portal.svrs.rs.gov.br/Cff/ClassificacaoTributaria" target="_blank" rel="noreferrer">CST e classificação tributária</a> antes de preencher.</span>
           </section>
           <p className="fiscal-note">Os códigos do produto não definem sozinhos a tributação: CFOP, alíquotas, cálculos e regras dependem do regime da empresa, UF, operação e modelo de documento. Este cadastro não emite nem transmite NF-e/NFC-e à SEFAZ; revise os dados com a contabilidade.</p>
+        </> : <>
+          <label>Nome do serviço<input name="name" required maxLength={120} placeholder="Ex.: Troca de tela" /></label>
+          <label>Valor (R$)<input name="price" type="number" required min="0" step="0.01" placeholder="0,00" /></label>
         </>}
         {error && <div className="alert error">{error}</div>}
         <div className="modal-actions"><button type="button" className="button secondary" onClick={() => setModal(null)}>Cancelar</button><button className="button primary" disabled={saving || (modal === "customer" && cnpjLookup.status === "loading")}>{saving ? "Salvando…" : cnpjLookup.status === "loading" && modal === "customer" ? "Consultando CNPJ…" : "Salvar cadastro"}</button></div>
