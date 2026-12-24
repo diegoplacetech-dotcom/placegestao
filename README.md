@@ -1,4 +1,4 @@
-# Placetech Gestão
+# Placetech Gestão (placegestao)
 
 Sistema de gestão para assistência técnica e loja de celulares. Esta primeira versão inclui acesso com Supabase Auth, painel, cadastro de clientes, catálogo/estoque e consulta da equipe.
 
