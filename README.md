@@ -12,7 +12,7 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 
 ## Preparar o Supabase
 
-1. No SQL Editor do seu projeto, execute todas as migrations em `supabase/migrations` em ordem cronológica, incluindo `20261225143000_create_work_orders.sql` e `20261225150000_add_sales_pdv_nfce.sql`.
+1. No SQL Editor do seu projeto, execute todas as migrations em `supabase/migrations` em ordem cronológica, incluindo `20261225143000_create_work_orders.sql`, `20261225150000_add_sales_pdv_nfce.sql`, `20261225160000_extend_work_order_intake.sql` e `20261225163000_fix_work_order_crypto_search_path.sql`.
 2. Em **Authentication → Users**, crie os usuários da equipe. O perfil é criado automaticamente quando o usuário é criado; o acesso ao sistema usa e-mail e senha do Supabase Auth.
 3. Configure a URL local/de produção em **Authentication → URL Configuration** conforme seu ambiente.
 4. As tabelas ficam protegidas por RLS e só usuários autenticados podem consultar os dados. O registro de venda usa uma função transacional que confere e baixa o estoque compartilhado e cria as parcelas a receber.
@@ -26,8 +26,10 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 
 ## Ordens de Serviço
 
-- A migration `20261225143000_create_work_orders.sql` cria as tabelas, funções, políticas RLS e o bucket privado de fotos. Ela precisa ser aplicada no Supabase antes de abrir o módulo.
-- O módulo inclui fila em tabela/Kanban, prioridade e prazo, cadastro de clientes e equipamentos, diagnóstico, orçamento, peças, anexos privados, pagamentos, entrega, histórico e link público de acompanhamento com token.
+- As migrations `20261225143000_create_work_orders.sql` e `20261225160000_extend_work_order_intake.sql` criam as tabelas/funções, o cadastro atômico de cliente com a OS, a classificação das fotos por face, políticas RLS e o bucket privado de fotos. A migration `20261225163000_fix_work_order_crypto_search_path.sql` configura com segurança o caminho das funções de token da OS. Aplique-as no Supabase antes de usar esses fluxos.
+- Na abertura da OS, selecione um cliente existente ou cadastre nome e telefone; o cadastro do cliente e a OS são confirmados juntos. A descrição do defeito é obrigatória.
+- Na aba **Peças e serviços**, associe produtos usados e serviços cadastrados; também é possível cadastrar um serviço pelo nome e valor sem sair da OS. A página **Serviços** mantém o catálogo compartilhado.
+- A aba **Fotos e anexos** permite tirar foto pela câmera traseira do celular ou escolher imagens, classificando cada imagem por face do aparelho e etapa. O QR de identificação interna é único e permanece disponível na OS; o QR do link de acompanhamento continua protegido por token.
 - O link de acompanhamento pode ser gerado novamente pela OS; isso invalida o link anterior. O QR Code e os documentos são impressos pelo navegador (use “Salvar como PDF” na janela de impressão).
 - As funções de acesso da equipe incluem administrador, atendente, técnico e financeiro; a atribuição é feita pela área de equipe por um administrador/gerente.
 - Os pagamentos da OS são registrados em tabelas próprias e não são lançados como recebíveis de vendas do PDV. A integração contábil com um módulo financeiro geral não está incluída.

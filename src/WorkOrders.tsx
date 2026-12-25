@@ -97,12 +97,14 @@ type WorkOrderPayment = {
   due_at: string | null;
   paid_at: string | null;
 };
+type DeviceFace = "front" | "back" | "left" | "right" | "top" | "bottom" | "other";
 type WorkOrderAttachment = {
   id: string;
   object_path: string;
   file_name: string;
   content_type: string;
   photo_stage: "entry" | "exit" | "diagnostic" | "other";
+  device_face: DeviceFace;
   created_at: string;
   signed_url?: string;
 };
@@ -163,6 +165,21 @@ const priorityOrder: Record<Priority, number> = { urgent: 0, high: 1, normal: 2,
 const statuses: WorkOrderStatus[] = ["pending", "parts_requested", "repair_started", "no_repair", "completed"];
 const accessoriesOptions = ["Carregador", "Cabo USB", "Capa", "Cartão SIM", "Cartão de memória", "Caneta"];
 const conditionOptions = ["Tela trincada", "Riscos na carcaça", "Amassado", "Oxidação", "Sem danos aparentes", "Não liga"];
+const deviceFaces: Array<[DeviceFace, string]> = [
+  ["front", "Frente"],
+  ["back", "Traseira"],
+  ["left", "Lateral esquerda"],
+  ["right", "Lateral direita"],
+  ["top", "Parte superior"],
+  ["bottom", "Parte inferior"],
+  ["other", "Outra"],
+];
+const photoStageNames: Record<WorkOrderAttachment["photo_stage"], string> = {
+  entry: "Entrada",
+  exit: "Saída",
+  diagnostic: "Diagnóstico",
+  other: "Outra",
+};
 const paymentOptions: Array<[string, string]> = [
   ["cash", "Dinheiro"],
   ["pix", "Pix"],
@@ -242,6 +259,8 @@ export function WorkOrders({
   const [view, setView] = useState<"table" | "kanban">("table");
   const [showCreate, setShowCreate] = useState(false);
   const [draft, setDraft] = useState<CreateDraft>(newDraft());
+  const [customerMode, setCustomerMode] = useState<"existing" | "new">("existing");
+  const [newCustomerDraft, setNewCustomerDraft] = useState({ name: "", phone: "" });
   const [saving, setSaving] = useState(false);
   const [createdLink, setCreatedLink] = useState("");
   const [selectedOrder, setSelectedOrder] = useState<WorkOrder | null>(null);
@@ -269,6 +288,11 @@ export function WorkOrders({
   const [signatureDrawn, setSignatureDrawn] = useState(false);
   const signatureCanvasRef = useRef<HTMLCanvasElement>(null);
   const [pickupOnly, setPickupOnly] = useState(false);
+  const [orderQr, setOrderQr] = useState("");
+  const [photoFace, setPhotoFace] = useState<DeviceFace>("front");
+  const [showServiceForm, setShowServiceForm] = useState(false);
+  const [serviceDraft, setServiceDraft] = useState({ name: "", price: "" });
+  const [quickCreatedService, setQuickCreatedService] = useState<ServiceOption | null>(null);
 
   const refresh = useCallback(async () => {
     setOrdersLoading(true);
@@ -291,6 +315,29 @@ export function WorkOrders({
 
   useEffect(() => { void refresh(); }, [refresh]);
 
+  useEffect(() => {
+    if (!selectedOrder) {
+      setOrderQr("");
+      return;
+    }
+    let active = true;
+    setOrderQr("");
+    QRCode.toDataURL(JSON.stringify({
+      app: "Placetech",
+      type: "work_order",
+      os_number: selectedOrder.os_number,
+      id: selectedOrder.id,
+    }), { width: 180, margin: 1, errorCorrectionLevel: "M" })
+      .then((value) => { if (active) setOrderQr(value); })
+      .catch((issue: unknown) => {
+        if (active) {
+          setOrderQr("");
+          showError(`Não foi possível gerar o QR Code da OS: ${issue instanceof Error ? issue.message : "falha inesperada"}`);
+        }
+      });
+    return () => { active = false; };
+  }, [selectedOrder?.id, selectedOrder?.os_number]);
+
   const loadOrder = useCallback(async (id: string) => {
     setError("");
     setCreatedLink("");
@@ -300,7 +347,7 @@ export function WorkOrders({
       supabase.from("work_order_items").select("id,work_order_id,item_type,product_id,service_id,description,quantity,unit_cost,unit_price,discount_amount,stock_applied,created_at").eq("work_order_id", id).order("created_at"),
       supabase.from("work_order_parts").select("id,work_order_id,product_id,description,supplier,quantity,unit_cost,unit_price,ordered_at,expected_at,received_at,status").eq("work_order_id", id).order("created_at"),
       supabase.from("work_order_payments").select("id,work_order_id,amount,method,installments,installment_number,payment_status,due_at,paid_at,reference,received_at").eq("work_order_id", id).order("due_at", { ascending: true }),
-      supabase.from("work_order_attachments").select("id,object_path,file_name,content_type,photo_stage,created_at").eq("work_order_id", id).order("created_at", { ascending: false }),
+      supabase.from("work_order_attachments").select("id,object_path,file_name,content_type,photo_stage,device_face,created_at").eq("work_order_id", id).order("created_at", { ascending: false }),
       supabase.from("work_order_events").select("id,event_type,title,details,created_at,actor_id").eq("work_order_id", id).order("created_at", { ascending: false }),
     ]);
     const issue = orderResult.error ?? itemResult.error ?? partResult.error ?? paymentResult.error ?? attachmentResult.error ?? eventResult.error;
@@ -367,6 +414,9 @@ export function WorkOrders({
   const canManageTeam = ["admin", "manager"].includes(role);
   const canViewFinance = ["admin", "manager", "finance", "sales", "staff", "attendant"].includes(role);
   const visibleTabs = detailTabs.filter(([key]) => key !== "finance" || canViewFinance);
+  const selectableServices = quickCreatedService && !services.some(({ id }) => id === quickCreatedService.id)
+    ? [...services, quickCreatedService]
+    : services;
 
   function showError(message: string) {
     setError(message);
@@ -375,6 +425,10 @@ export function WorkOrders({
 
   async function createOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (customerMode === "new" && (!newCustomerDraft.name.trim() || !newCustomerDraft.phone.trim())) {
+      showError("Informe o nome e o telefone do novo cliente.");
+      return;
+    }
     setSaving(true);
     setError("");
     setNotice("");
@@ -389,7 +443,12 @@ export function WorkOrders({
         authorized_at: new Date().toISOString(),
       },
     };
-    const { data, error: createError } = await supabase.rpc("create_work_order", { p_order: payload });
+    const { data, error: createError } = customerMode === "new"
+      ? await supabase.rpc("create_work_order_with_customer", {
+          p_order: payload,
+          p_customer: { name: newCustomerDraft.name.trim(), phone: newCustomerDraft.phone.trim() },
+        })
+      : await supabase.rpc("create_work_order", { p_order: payload });
     setSaving(false);
     if (createError) {
       showError(`Não foi possível abrir a OS: ${createError.message}`);
@@ -401,6 +460,7 @@ export function WorkOrders({
       return;
     }
     const result = data as { id: string; os_number: number; tracking_token: string };
+    if (customerMode === "new") await refreshAppData();
     const link = `${window.location.origin}${window.location.pathname}?os=${encodeURIComponent(result.tracking_token)}`;
     let qrData = "";
     let qrIssue = "";
@@ -410,6 +470,8 @@ export function WorkOrders({
       qrIssue = issue instanceof Error ? issue.message : "falha inesperada";
     }
     setDraft(newDraft());
+    setCustomerMode("existing");
+    setNewCustomerDraft({ name: "", phone: "" });
     await refresh();
     await loadOrder(result.id);
     setCreatedLink(link);
@@ -484,7 +546,7 @@ export function WorkOrders({
     event.preventDefault();
     if (!selectedOrder) return;
     const product = itemType === "part" ? products.find(({ id }) => id === itemReference) : undefined;
-    const service = itemType === "service" ? services.find(({ id }) => id === itemReference) : undefined;
+    const service = itemType === "service" ? selectableServices.find(({ id }) => id === itemReference) : undefined;
     const description = product?.name ?? service?.name ?? itemReference.trim();
     if (!description) {
       showError("Selecione uma peça ou serviço para adicionar ao orçamento.");
@@ -513,6 +575,42 @@ export function WorkOrders({
     setItemDiscount("0");
     setNotice("Item adicionado ao orçamento.");
     await loadOrder(selectedOrder.id);
+  }
+
+  async function createService(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = serviceDraft.name.trim();
+    const price = Number(serviceDraft.price);
+    if (!name || !Number.isFinite(price) || price < 0) {
+      showError("Informe o nome do serviço e um valor válido.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    const { data, error: serviceError } = await supabase
+      .from("services")
+      .insert({ name, price })
+      .select("id,name,price")
+      .single();
+    setSaving(false);
+    if (serviceError) {
+      showError(`Não foi possível cadastrar o serviço: ${serviceError.message}`);
+      return;
+    }
+    if (!data) {
+      showError("O serviço foi enviado, mas não houve confirmação do cadastro.");
+      return;
+    }
+    const createdService: ServiceOption = { id: data.id, name: data.name, price: Number(data.price) };
+    setQuickCreatedService(createdService);
+    setItemType("service");
+    setItemReference(createdService.id);
+    setItemCost("0");
+    setItemPrice(String(createdService.price));
+    setServiceDraft({ name: "", price: "" });
+    setShowServiceForm(false);
+    setNotice("Serviço cadastrado e selecionado para esta OS.");
+    await refreshAppData();
   }
 
   async function addRequestedPart(event: FormEvent<HTMLFormElement>) {
@@ -629,6 +727,7 @@ export function WorkOrders({
         file_name: file.name,
         content_type: file.type,
         photo_stage: photoStage,
+        device_face: photoFace,
         created_by: userId,
       });
       if (metadataError) {
@@ -739,7 +838,7 @@ export function WorkOrders({
         <section className="panel work-order-detail">
           <div className="work-order-detail-heading">
             <button type="button" className="button secondary" onClick={() => { setSelectedOrder(null); setCreatedLink(""); setTrackingQr(""); }}>← Voltar às ordens</button>
-            <div className="work-order-detail-title"><div><span className="eyebrow">ORDEM DE SERVIÇO</span><h2>OS #{selectedOrder.os_number}</h2></div><div className="work-order-toolbar">
+            <div className="work-order-detail-title"><div><span className="eyebrow">ORDEM DE SERVIÇO</span><h2>OS #{selectedOrder.os_number}</h2></div>{orderQr && <div className="work-order-identification-qr"><img src={orderQr} alt={`QR Code de identificação da OS ${selectedOrder.os_number}`} /><span>Identificação da OS</span></div>}<div className="work-order-toolbar">
               <button type="button" className="button secondary" onClick={() => showPrintDocument("entry")}>Comprovante de entrada</button>
               <button type="button" className="button secondary" onClick={() => showPrintDocument("order")}>Imprimir OS / PDF</button>
               <button type="button" className="button secondary" disabled={!canEdit || saving} onClick={() => void generateTrackingLink()}>Gerar link seguro</button>
@@ -823,15 +922,23 @@ export function WorkOrders({
                 {items.map((item) => <tr key={item.id}><td>{item.description}</td><td>{item.item_type === "part" ? "Peça" : "Serviço"}</td><td>{item.quantity}</td><td>{brl(item.unit_cost * item.quantity)}</td><td>{brl(item.unit_price * item.quantity)}</td><td>{brl(item.discount_amount)}</td><td>{brl(Math.max(0, item.quantity * item.unit_price - item.discount_amount))}</td><td>{item.item_type === "part" && item.product_id ? <button className="text-button" type="button" disabled={!canEdit} onClick={() => void toggleStockApplied(item)}>{item.stock_applied ? "Baixada · devolver" : "Dar baixa"}</button> : "—"}</td></tr>)}
                 {!items.length && <tr><td colSpan={8}>Adicione serviços ou peças para montar o orçamento.</td></tr>}
               </tbody></table></div>
+              <div className="work-order-service-catalog">
+                <div><h3>Catálogo de serviços</h3><button type="button" className="button secondary" onClick={() => setShowServiceForm(!showServiceForm)}>{showServiceForm ? "Fechar cadastro" : "+ Cadastrar serviço"}</button></div>
+                {showServiceForm && <form className="work-order-service-form" onSubmit={(event) => void createService(event)}>
+                  <label>Nome do serviço<input required maxLength={120} value={serviceDraft.name} onChange={(event) => setServiceDraft({ ...serviceDraft, name: event.target.value })} placeholder="Ex.: Formatação" /></label>
+                  <label>Valor (R$)<input required type="number" min="0" step="0.01" value={serviceDraft.price} onChange={(event) => setServiceDraft({ ...serviceDraft, price: event.target.value })} placeholder="0,00" /></label>
+                  <button className="button primary" type="submit" disabled={!canEdit || saving}>{saving ? "Salvando…" : "Salvar serviço"}</button>
+                </form>}
+              </div>
               <form className="work-order-inline-form" onSubmit={(event) => void addItem(event)}>
                 <label>Tipo<select value={itemType} onChange={(event) => { setItemType(event.target.value as "service" | "part"); setItemReference(""); setItemCost("0"); setItemPrice("0"); }}><option value="service">Serviço</option><option value="part">Peça</option></select></label>
                 <label>{itemType === "part" ? "Peça do estoque" : "Serviço"}<select required value={itemReference} onChange={(event) => {
                   setItemReference(event.target.value);
                   const product = products.find(({ id }) => id === event.target.value);
-                  const service = services.find(({ id }) => id === event.target.value);
+                  const service = selectableServices.find(({ id }) => id === event.target.value);
                   if (product) { setItemCost(String(product.cost_price)); setItemPrice(String(product.sale_price)); }
                   if (service) { setItemCost("0"); setItemPrice(String(service.price)); }
-                }}><option value="">Selecione</option>{itemType === "part" ? products.map((product) => <option value={product.id} key={product.id}>{product.name} · estoque {product.stock}</option>) : services.map((service) => <option value={service.id} key={service.id}>{service.name}</option>)}</select></label>
+                }}><option value="">Selecione</option>{itemType === "part" ? products.map((product) => <option value={product.id} key={product.id}>{product.name} · estoque {product.stock}</option>) : selectableServices.map((service) => <option value={service.id} key={service.id}>{service.name}</option>)}</select></label>
                 <label>Quantidade<input required type="number" min="0.01" step="0.01" value={itemQuantity} onChange={(event) => setItemQuantity(event.target.value)} /></label>
                 <label>Custo unitário<input required type="number" min="0" step="0.01" value={itemCost} onChange={(event) => setItemCost(event.target.value)} /></label>
                 <label>Preço unitário<input required type="number" min="0" step="0.01" value={itemPrice} onChange={(event) => setItemPrice(event.target.value)} /></label>
@@ -863,8 +970,18 @@ export function WorkOrders({
             </div>}
 
             {activeTab === "photos" && <div className="work-order-photos">
-              <div className="work-order-photo-upload"><label>Etapa da foto<select value={photoStage} onChange={(event) => setPhotoStage(event.target.value as WorkOrderAttachment["photo_stage"])}><option value="entry">Entrada</option><option value="diagnostic">Diagnóstico</option><option value="exit">Saída</option><option value="other">Outra</option></select></label><label className="button secondary">Enviar fotos<input type="file" accept="image/*" multiple disabled={saving || !canEdit} onChange={(event) => { void addPhotos(event.target.files); event.currentTarget.value = ""; }} /></label><small>Armazenamento privado; máximo 10 MB por imagem.</small></div>
-              <div className="work-order-photo-grid">{attachments.map((attachment) => <a href={attachment.signed_url} target="_blank" rel="noreferrer" key={attachment.id}><img src={attachment.signed_url} alt={`${attachment.file_name} — ${attachment.photo_stage}`} /><span>{attachment.file_name} · {attachment.photo_stage === "entry" ? "Entrada" : attachment.photo_stage === "exit" ? "Saída" : attachment.photo_stage === "diagnostic" ? "Diagnóstico" : "Outro"}</span></a>)}</div>
+              <div className="work-order-photo-upload">
+                <label>Etapa da foto<select value={photoStage} onChange={(event) => setPhotoStage(event.target.value as WorkOrderAttachment["photo_stage"])}>{Object.entries(photoStageNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>
+                <label>Face do aparelho<select value={photoFace} onChange={(event) => setPhotoFace(event.target.value as DeviceFace)}>{deviceFaces.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>
+                <label className="button secondary">Tirar foto<input type="file" accept="image/*" capture="environment" disabled={saving || !canEdit} onChange={(event) => { void addPhotos(event.currentTarget.files); event.currentTarget.value = ""; }} /></label>
+                <label className="button secondary">Escolher fotos<input type="file" accept="image/*" multiple disabled={saving || !canEdit} onChange={(event) => { void addPhotos(event.currentTarget.files); event.currentTarget.value = ""; }} /></label>
+                <small>Em celulares, “Tirar foto” solicita a câmera traseira. Fotos em armazenamento privado; máximo 10 MB por imagem.</small>
+              </div>
+              <div className="work-order-face-counts" aria-label="Fotos registradas por face do aparelho">{deviceFaces.filter(([face]) => face !== "other").map(([face, name]) => {
+                const count = attachments.filter((attachment) => attachment.device_face === face).length;
+                return <span key={face} className={count ? "has-photo" : ""}>{name}<strong>{count}</strong></span>;
+              })}</div>
+              <div className="work-order-photo-grid">{attachments.map((attachment) => <a href={attachment.signed_url} target="_blank" rel="noreferrer" key={attachment.id}><img src={attachment.signed_url} alt={`${attachment.file_name} — ${deviceFaces.find(([face]) => face === attachment.device_face)?.[1] ?? "Outra face"} — ${photoStageNames[attachment.photo_stage]}`} /><span>{attachment.file_name} · {deviceFaces.find(([face]) => face === attachment.device_face)?.[1] ?? "Outra face"} · {photoStageNames[attachment.photo_stage]}</span></a>)}</div>
               {!attachments.length && <p className="field-hint">Nenhuma foto anexada até o momento.</p>}
             </div>}
 
@@ -901,6 +1018,8 @@ export function WorkOrders({
                 <div className="work-order-form-actions span-all"><button type="button" className="button secondary" disabled={!canEdit || !deliveryPerson.trim() || !(signature || selectedOrder.delivery_signature) || !selectedOrder.accessories.every((accessory) => deliveryAccessories.includes(accessory))} onClick={() => void saveOrder({ delivery_status: "delivered", delivered_to: deliveryPerson.trim(), delivery_signature: signature || selectedOrder.delivery_signature || "", delivered_at: new Date().toISOString(), delivery_accessories: deliveryAccessories }, "Retirada registrada.")}>Confirmar entrega</button><button type="button" className="button secondary" onClick={() => showPrintDocument("warranty")}>Imprimir termo de garantia</button><button type="button" className="button secondary" onClick={() => showPrintDocument("delivery")}>Comprovante de entrega</button></div>
                 <div className="work-order-section-divider span-all"><h3>Retorno em garantia</h3><p>Abra uma nova OS vinculada à original para manter o histórico separado.</p></div>
                 <button type="button" className="button secondary" onClick={() => {
+                  setCustomerMode("existing");
+                  setNewCustomerDraft({ name: "", phone: "" });
                   setDraft({ ...newDraft(), customer_id: selectedOrder.customer_id, device_type: selectedOrder.device_type, brand: selectedOrder.brand, model: selectedOrder.model, color: selectedOrder.color, imei: selectedOrder.imei ?? "", serial_number: selectedOrder.serial_number ?? "", return_of_order_id: selectedOrder.id, reported_issue: `Retorno relacionado à OS #${selectedOrder.os_number}: ` });
                   setSelectedOrder(null);
                   setShowCreate(true);
@@ -912,7 +1031,7 @@ export function WorkOrders({
           </div>
           {printDocument && <div className={`work-order-print-document ${printDocument === "label" ? "work-order-print-label" : ""}`}>
             {printDocument === "label" ? <>
-              {trackingQr && <img className="work-order-print-qr" src={trackingQr} alt={`QR Code OS ${selectedOrder.os_number}`} />}
+              {orderQr && <img className="work-order-print-qr" src={orderQr} alt={`QR Code de identificação da OS ${selectedOrder.os_number}`} />}
               <h1>OS #{selectedOrder.os_number}</h1>
               <p>{selectedOrder.customer_name}</p>
               <p>{[selectedOrder.device_type, selectedOrder.brand, selectedOrder.model].filter(Boolean).join(" · ")}</p>
@@ -925,6 +1044,7 @@ export function WorkOrders({
               {printDocument === "warranty" && <><h3>Serviço realizado</h3><p>{selectedOrder.completion_description}</p><p>Garantia: {selectedOrder.warranty_months ?? 0} meses</p></>}
               {printDocument === "delivery" && <><p>Retirado por: {selectedOrder.delivered_to || deliveryPerson}</p>{selectedOrder.delivery_signature?.startsWith("data:image/") && <img className="work-order-print-signature" src={selectedOrder.delivery_signature} alt="Assinatura digital da retirada" />}<p>Acessórios conferidos: {selectedOrder.delivery_accessories.join(", ")}</p></>}
               {printDocument === "entry" && <><p><strong>Entrada:</strong> {dateTime(selectedOrder.created_at)}</p><h3>Prazo previsto</h3><p>{dateTime(selectedOrder.due_at)}</p></>}
+              {orderQr && <div className="work-order-print-tracking"><img className="work-order-print-qr" src={orderQr} alt={`QR Code de identificação da OS ${selectedOrder.os_number}`} /><span>QR Code de identificação da OS #{selectedOrder.os_number}</span></div>}
               {trackingQr && <div className="work-order-print-tracking"><img className="work-order-print-qr" src={trackingQr} alt="QR Code para acompanhamento" /><span>Acompanhe a OS pelo QR Code</span></div>}
               <footer>Placetech Soluções em Tecnologia · Documento gerado em {dateTime(new Date().toISOString())}</footer>
             </>}
@@ -935,7 +1055,19 @@ export function WorkOrders({
           <div className="panel-heading"><div><h2>Nova ordem de serviço</h2><p>Cadastre o equipamento no balcão e envie o comprovante de entrada.</p></div><button className="button secondary" type="button" onClick={() => setShowCreate(false)}>Cancelar</button></div>
           <form onSubmit={(event) => void createOrder(event)}>
             <div className="work-order-form-grid">
-              <label>Cliente<select required value={draft.customer_id} onChange={(event) => setDraft({ ...draft, customer_id: event.target.value })}><option value="">Selecione um cliente cadastrado</option>{customers.map((customer) => <option value={customer.id} key={customer.id}>{customer.name} · {customer.phone}</option>)}</select></label>
+              <div className="work-order-customer-entry span-all">
+                <div className="work-order-customer-mode" role="group" aria-label="Cadastro de cliente da ordem">
+                  <button type="button" className={customerMode === "existing" ? "active" : ""} aria-pressed={customerMode === "existing"} onClick={() => setCustomerMode("existing")}>Selecionar cliente cadastrado</button>
+                  <button type="button" className={customerMode === "new" ? "active" : ""} aria-pressed={customerMode === "new"} onClick={() => setCustomerMode("new")}>Cadastrar cliente agora</button>
+                </div>
+                {customerMode === "existing"
+                  ? <label>Cliente<select required value={draft.customer_id} onChange={(event) => setDraft({ ...draft, customer_id: event.target.value })}><option value="">Selecione um cliente cadastrado</option>{customers.map((customer) => <option value={customer.id} key={customer.id}>{customer.name} · {customer.phone}</option>)}</select></label>
+                  : <div className="work-order-new-customer">
+                    <label>Nome do cliente<input required maxLength={120} autoComplete="name" value={newCustomerDraft.name} onChange={(event) => setNewCustomerDraft({ ...newCustomerDraft, name: event.target.value })} /></label>
+                    <label>Telefone / WhatsApp<input required type="tel" maxLength={30} autoComplete="tel" value={newCustomerDraft.phone} onChange={(event) => setNewCustomerDraft({ ...newCustomerDraft, phone: event.target.value })} /></label>
+                    <p className="field-hint">O cliente e a OS serão salvos juntos. Se a abertura da OS falhar, o cadastro do cliente também será desfeito.</p>
+                  </div>}
+              </div>
               <label>Tipo de equipamento<select value={draft.device_type} onChange={(event) => setDraft({ ...draft, device_type: event.target.value })}>{["Celular", "Computador", "Notebook", "Tablet", "Outro"].map((item) => <option key={item}>{item}</option>)}</select></label>
               <label>Marca<input value={draft.brand} onChange={(event) => setDraft({ ...draft, brand: event.target.value })} /></label>
               <label>Modelo<input value={draft.model} onChange={(event) => setDraft({ ...draft, model: event.target.value })} /></label>
@@ -945,7 +1077,7 @@ export function WorkOrders({
               <label>Prioridade<select value={draft.priority} onChange={(event) => setDraft({ ...draft, priority: event.target.value as Priority })}>{Object.entries(priorityNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
               <label>Prazo previsto<input type="datetime-local" value={draft.due_at} onChange={(event) => setDraft({ ...draft, due_at: event.target.value })} /></label>
               <label>Técnico responsável<select value={draft.technician_id} onChange={(event) => setDraft({ ...draft, technician_id: event.target.value })}><option value="">Atribuir depois</option>{team.filter((member) => ["technician", "admin", "manager"].includes(member.role)).map((member) => <option value={member.id} key={member.id}>{member.full_name}</option>)}</select></label>
-              <label className="span-all">Defeito relatado pelo cliente<textarea required maxLength={4000} value={draft.reported_issue} onChange={(event) => setDraft({ ...draft, reported_issue: event.target.value })} /></label>
+              <label className="span-all">Descrição detalhada do defeito informado<textarea required maxLength={4000} placeholder="Descreva o problema, quando começou e em quais condições acontece." value={draft.reported_issue} onChange={(event) => setDraft({ ...draft, reported_issue: event.target.value })} /></label>
               <fieldset><legend>Acessórios recebidos</legend>{accessoriesOptions.map((item) => <label className="work-order-check" key={item}><input type="checkbox" checked={draft.accessories.includes(item)} onChange={(event) => setDraft({ ...draft, accessories: event.target.checked ? [...draft.accessories, item] : draft.accessories.filter((entry) => entry !== item) })} />{item}</label>)}</fieldset>
               <fieldset><legend>Estado físico</legend>{conditionOptions.map((item) => <label className="work-order-check" key={item}><input type="checkbox" checked={draft.physical_condition.includes(item)} onChange={(event) => setDraft({ ...draft, physical_condition: event.target.checked ? [...draft.physical_condition, item] : draft.physical_condition.filter((entry) => entry !== item) })} />{item}</label>)}</fieldset>
               <label className="span-all">Observações internas<textarea value={draft.internal_notes} onChange={(event) => setDraft({ ...draft, internal_notes: event.target.value })} /></label>
