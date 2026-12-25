@@ -128,16 +128,9 @@ td strong{color:#393e50;font-size:11px;font-weight:600}
 .modal-card input:focus,.modal-card select:focus,.login-form input:focus{border-color:#8586e9;box-shadow:0 0 0 3px #6566d719}
 .modal-card input::placeholder,.login-form input::placeholder{color:#b4b7c1}
 .modal-card input[type=hidden]{display:none}
-.modal-card input[type=checkbox]{width:16px;height:16px;margin:0;padding:0;accent-color:#6566d7}
 .optional{color:#a1a5b1;font-weight:400}
 .form-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .customer-modal,.product-modal{width:min(100%,760px);gap:16px}
-.team-modal{width:min(100%,680px);gap:16px}
-.permission-list{display:grid;gap:8px}
-.permission-row{display:grid;grid-template-columns:minmax(160px,1fr) minmax(180px,1fr);align-items:center;gap:14px}
-.modal-card .permission-checkbox{display:flex;align-items:center;gap:9px;color:#4a4f61;font-size:10px;font-weight:500}
-.permission-checkbox input{flex:none}
-.permission-row select:disabled{background:#f6f7fa;color:#a1a5b1}
 .customer-type-switch{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .customer-type-switch button{height:39px;border:1px solid #e7e9ef;border-radius:7px;background:#fff;color:#73798a;font-size:11px;font-weight:600}
 .customer-type-switch button:hover{border-color:#aaaaf0;color:#5557ce}
@@ -182,4 +175,4 @@ td strong{color:#393e50;font-size:11px;font-weight:600}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:1050px){.sidebar{width:220px}.main-area{margin-left:220px}.content{padding:28px 25px}.topbar{padding:0 25px}.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.sidebar{width:66px;padding:20px 9px 12px}.brand-lockup{padding:0 7px 30px}.brand-lockup>span,.sidebar-label,.nav-item>span:not(.nav-count),.sidebar-status,.account-info,.account-row>svg{display:none}.nav-item{justify-content:center;padding:0}.nav-item svg{width:20px;height:20px}.nav-count{position:absolute;margin-left:28px;margin-top:-22px;padding:1px 5px;font-size:9px}.account-row{justify-content:center;padding:7px 0}.main-area{margin-left:66px}.topbar{height:57px;padding:0 18px}.content{padding:24px 18px}.page-heading h1{font-size:23px}.dashboard-grid{grid-template-columns:1fr}.welcome-date{display:none}.login-screen{grid-template-columns:1fr}.login-aside{min-height:auto;padding:20px 25px}.login-aside .brand-lockup{padding:0}.login-message{display:none}.login-footer{display:none}.login-form-wrap{padding:35px 24px}.today-label{font-size:10px}}
-@media(max-width:500px){.content{padding:21px 12px}.topbar{padding:0 12px}.stats-grid{gap:9px}.stat-card{padding:12px;min-height:132px}.stat-label{font-size:10px}.stat-value{font-size:22px}.page-heading{align-items:flex-end;gap:10px}.page-heading p{max-width:230px;line-height:1.5}.page-heading>.button{height:35px;padding:0 9px;font-size:10px;white-space:nowrap}.panel-heading{padding:15px 12px}.search-box{width:145px}th,td{padding-left:12px;padding-right:12px}.welcome-strip{padding:12px}.welcome-strip small{font-size:10px}.form-row{gap:8px}.customer-grid{grid-template-columns:1fr}.customer-grid .span-2{grid-column:auto}.form-section-heading{align-items:flex-start;flex-direction:column;gap:4px}.customer-modal,.product-modal,.team-modal{padding:20px 16px}.permission-row{grid-template-columns:1fr}.setup-card{padding:27px 22px}}
+@media(max-width:500px){.content{padding:21px 12px}.topbar{padding:0 12px}.stats-grid{gap:9px}.stat-card{padding:12px;min-height:132px}.stat-label{font-size:10px}.stat-value{font-size:22px}.page-heading{align-items:flex-end;gap:10px}.page-heading p{max-width:230px;line-height:1.5}.page-heading>.button{height:35px;padding:0 9px;font-size:10px;white-space:nowrap}.panel-heading{padding:15px 12px}.search-box{width:145px}th,td{padding-left:12px;padding-right:12px}.welcome-strip{padding:12px}.welcome-strip small{font-size:10px}.form-row{gap:8px}.customer-grid{grid-template-columns:1fr}.customer-grid .span-2{grid-column:auto}.form-section-heading{align-items:flex-start;flex-direction:column;gap:4px}.customer-modal,.product-modal{padding:20px 16px}.setup-card{padding:27px 22px}}
