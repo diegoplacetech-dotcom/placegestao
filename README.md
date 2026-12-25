@@ -12,7 +12,7 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 
 ## Preparar o Supabase
 
-1. No SQL Editor do seu projeto, execute as migrations em ordem cronológica, incluindo `supabase/migrations/20261224000000_initial_schema.sql`, as migrations de dados fiscais e serviços e `supabase/migrations/20261225150000_add_sales_pdv_nfce.sql`.
+1. No SQL Editor do seu projeto, execute todas as migrations em `supabase/migrations` em ordem cronológica, incluindo `20261225143000_create_work_orders.sql` e `20261225150000_add_sales_pdv_nfce.sql`.
 2. Em **Authentication → Users**, crie os usuários da equipe. O perfil é criado automaticamente quando o usuário é criado; o acesso ao sistema usa e-mail e senha do Supabase Auth.
 3. Configure a URL local/de produção em **Authentication → URL Configuration** conforme seu ambiente.
 4. As tabelas ficam protegidas por RLS e só usuários autenticados podem consultar os dados. O registro de venda usa uma função transacional que confere e baixa o estoque compartilhado e cria as parcelas a receber.
@@ -24,10 +24,19 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 - O caixa aceita dinheiro, Pix, cartões, boleto a receber e fiado, inclusive pagamento dividido. Boleto e fiado exigem cliente e vencimento; o fiado pode ser parcelado mensalmente. O boleto fica registrado como recebível, sem geração bancária nesta etapa.
 - As parcelas podem ser marcadas como recebidas pelo caixa. O sistema não armazena certificado A1, CSC nem chaves de provedor no navegador.
 
+## Ordens de Serviço
+
+- A migration `20261225143000_create_work_orders.sql` cria as tabelas, funções, políticas RLS e o bucket privado de fotos. Ela precisa ser aplicada no Supabase antes de abrir o módulo.
+- O módulo inclui fila em tabela/Kanban, prioridade e prazo, cadastro de clientes e equipamentos, diagnóstico, orçamento, peças, anexos privados, pagamentos, entrega, histórico e link público de acompanhamento com token.
+- O link de acompanhamento pode ser gerado novamente pela OS; isso invalida o link anterior. O QR Code e os documentos são impressos pelo navegador (use “Salvar como PDF” na janela de impressão).
+- As funções de acesso da equipe incluem administrador, atendente, técnico e financeiro; a atribuição é feita pela área de equipe por um administrador/gerente.
+- Os pagamentos da OS são registrados em tabelas próprias e não são lançados como recebíveis de vendas do PDV. A integração contábil com um módulo financeiro geral não está incluída.
+- O envio pelo WhatsApp abre uma mensagem preenchida para conferência e envio manual. O acompanhamento público não expõe IMEI, telefone ou dados financeiros.
+
 ## Publicar na Vercel
 
 Importe o repositório GitHub como um projeto Vite e adicione `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` nas variáveis de ambiente da Vercel (Production, Preview e Development, conforme necessário). O comando de build é `npm run build` e a pasta de saída é `dist`.
 
-## Próximos módulos
+## Limitações de integração
 
-Ordens de serviço e financeiro além das contas a receber de vendas ainda não fazem parte desta versão.
+A emissão fiscal real da NFC-e depende de integrar e configurar um provedor/SEFAZ. A OS não substitui um módulo financeiro contábil geral.

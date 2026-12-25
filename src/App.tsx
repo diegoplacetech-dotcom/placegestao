@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
+import { PublicWorkOrderTracking, WorkOrders } from "./WorkOrders";
 
 declare global {
   interface ImportMetaEnv {
@@ -11,7 +12,7 @@ declare global {
   }
 }
 
-type Page = "Visão geral" | "Clientes" | "Serviços" | "Estoque" | "Equipe" | "PDV" | "NFC-e";
+type Page = "Visão geral" | "Clientes" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Equipe" | "PDV" | "NFC-e";
 type CustomerKind = "individual" | "company";
 type PaymentMethod = "cash" | "pix" | "debit_card" | "credit_card" | "boleto" | "store_credit";
 type CustomerDraftField = Exclude<keyof CustomerDraft, "customer_type">;
@@ -112,7 +113,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const pages: Page[] = ["Visão geral", "Clientes", "Serviços", "Estoque", "PDV", "NFC-e", "Equipe"];
+const pages: Page[] = ["Visão geral", "Clientes", "Ordens de Serviço", "Serviços", "Estoque", "PDV", "NFC-e", "Equipe"];
 const paymentMethods: Array<{ value: PaymentMethod; label: string }> = [
   { value: "cash", label: "Dinheiro" },
   { value: "pix", label: "Pix" },
@@ -830,6 +831,13 @@ function App() {
 
   if (!sessionReady) return <div className="loading-screen">Verificando seu acesso…</div>;
 
+  const publicTrackingToken = new URLSearchParams(window.location.search).get("os");
+  if (publicTrackingToken) {
+    return supabase
+      ? <PublicWorkOrderTracking supabase={supabase} token={publicTrackingToken} />
+      : <div className="loading-screen">O acompanhamento está indisponível neste ambiente.</div>;
+  }
+
   if (!supabase) {
     return (
       <main className="setup-screen">
@@ -877,10 +885,11 @@ function App() {
     );
   }
 
-  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Serviços: "service", Estoque: "box", Equipe: "team", PDV: "cart", "NFC-e": "receipt" };
+  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Equipe: "team", PDV: "cart", "NFC-e": "receipt" };
   const pageDescription: Record<Page, string> = {
     "Visão geral": "Acompanhe os números e a rotina da sua loja.",
     Clientes: "Organize os contatos e o histórico de quem confia no seu trabalho.",
+    "Ordens de Serviço": "Organize o balcão, a bancada técnica, os prazos e as retiradas.",
     Serviços: "Cadastre os serviços oferecidos e seus valores.",
     Estoque: "Tenha seus produtos e peças sempre sob controle.",
     Equipe: "Veja quem faz parte da sua operação.",
@@ -1079,6 +1088,16 @@ function App() {
 
           {page === "PDV" && salesCheckout("pdv")}
           {page === "NFC-e" && salesCheckout("nfce")}
+          {page === "Ordens de Serviço" && supabase && <WorkOrders
+            supabase={supabase}
+            customers={customers}
+            team={team}
+            products={products}
+            services={services}
+            userId={session.user.id}
+            role={team.find((member) => member.id === session.user.id)?.role ?? "staff"}
+            refreshAppData={loadData}
+          />}
 
           {page === "Visão geral" && (
             <>
@@ -1279,7 +1298,7 @@ function EmptyState({ title, detail, action }: { title: string; detail: string; 
 }
 
 function roleName(role: string) {
-  const names: Record<string, string> = { admin: "Administrador", manager: "Gerente", technician: "Técnico", sales: "Vendas", staff: "Equipe" };
+  const names: Record<string, string> = { admin: "Administrador", manager: "Gerente", technician: "Técnico", finance: "Financeiro", attendant: "Atendente", sales: "Vendas", staff: "Equipe" };
   return names[role] ?? role;
 }
 
