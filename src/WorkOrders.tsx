@@ -9,6 +9,16 @@ type ProductOption = { id: string; name: string; sku: string; stock: number; cos
 type ServiceOption = { id: string; name: string; price: number };
 type WorkOrderStatus = "pending" | "parts_requested" | "repair_started" | "no_repair" | "completed";
 type Priority = "low" | "normal" | "high" | "urgent";
+type DeviceUnlockType = "not_provided" | "pattern" | "alphanumeric";
+type ICloudStatus = "not_applicable" | "not_checked" | "customer_will_sign_in" | "find_my_enabled" | "find_my_disabled";
+type CustomerAuthorizations = {
+  diagnosis?: boolean;
+  data_access?: boolean;
+  authorized_at?: string;
+  device_unlock_type?: DeviceUnlockType;
+  device_unlock_authorized?: boolean;
+  icloud_status?: ICloudStatus;
+};
 type WorkOrder = {
   id: string;
   os_number: number;
@@ -25,7 +35,7 @@ type WorkOrder = {
   accessories: string[];
   physical_condition: string[];
   internal_notes: string;
-  customer_authorizations: Record<string, boolean>;
+  customer_authorizations: CustomerAuthorizations;
   technician_id: string | null;
   priority: Priority;
   status: WorkOrderStatus;
@@ -145,6 +155,9 @@ type CreateDraft = {
   return_of_order_id: string;
   authorize_diagnosis: boolean;
   authorize_data_access: boolean;
+  device_unlock_type: DeviceUnlockType;
+  device_unlock_authorized: boolean;
+  icloud_status: ICloudStatus;
 };
 
 const orderColumns = "id,os_number,customer_id,customer_name,customer_phone,device_type,brand,model,color,imei,serial_number,reported_issue,accessories,physical_condition,internal_notes,customer_authorizations,technician_id,priority,status,due_at,diagnosis,procedures,repair_started_at,repair_finished_at,no_repair_diagnosis,no_repair_tests,no_repair_reason,no_repair_conclusion,completion_description,final_tests,warranty_months,completed_at,estimate_status,estimate_authorized_by,estimate_authorized_at,financial_status,delivery_status,delivered_at,delivered_to,delivery_signature,delivery_accessories,return_of_order_id,created_by,created_at,updated_at";
@@ -163,6 +176,18 @@ const priorityNames: Record<Priority, string> = {
 };
 const priorityOrder: Record<Priority, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
 const statuses: WorkOrderStatus[] = ["pending", "parts_requested", "repair_started", "no_repair", "completed"];
+const deviceUnlockOptions: Array<[DeviceUnlockType, string]> = [
+  ["not_provided", "Não informado"],
+  ["pattern", "Padrão desenhado diretamente no aparelho"],
+  ["alphanumeric", "Senha alfanumérica informada diretamente no aparelho"],
+];
+const iCloudStatusOptions: Array<[ICloudStatus, string]> = [
+  ["not_applicable", "Não se aplica"],
+  ["not_checked", "Não verificado"],
+  ["customer_will_sign_in", "Cliente fará o acesso diretamente no aparelho"],
+  ["find_my_enabled", "Buscar iPhone ativado"],
+  ["find_my_disabled", "Buscar iPhone desativado"],
+];
 const accessoriesOptions = ["Carregador", "Cabo USB", "Capa", "Cartão SIM", "Cartão de memória", "Caneta"];
 const conditionOptions = ["Tela trincada", "Riscos na carcaça", "Amassado", "Oxidação", "Sem danos aparentes", "Não liga"];
 const deviceFaces: Array<[DeviceFace, string]> = [
@@ -217,6 +242,7 @@ const newDraft = (): CreateDraft => ({
   customer_id: "", device_type: "Celular", brand: "", model: "", color: "", imei: "", serial_number: "",
   reported_issue: "", priority: "normal", due_at: "", technician_id: "", internal_notes: "",
   accessories: [], physical_condition: [], return_of_order_id: "", authorize_diagnosis: false, authorize_data_access: false,
+  device_unlock_type: "not_provided", device_unlock_authorized: false, icloud_status: "not_applicable",
 });
 const amountFor = (items: WorkOrderItem[], field: "unit_price" | "unit_cost") =>
   items.reduce((total, item) => total + Math.max(0, item.quantity * item[field] - (field === "unit_price" ? item.discount_amount : 0)), 0);
@@ -440,6 +466,9 @@ export function WorkOrders({
       customer_authorizations: {
         diagnosis: draft.authorize_diagnosis,
         data_access: draft.authorize_data_access,
+        device_unlock_type: draft.device_unlock_type,
+        device_unlock_authorized: draft.device_unlock_authorized,
+        icloud_status: draft.icloud_status,
         authorized_at: new Date().toISOString(),
       },
     };
@@ -478,6 +507,7 @@ export function WorkOrders({
     setTrackingQr(qrData);
     if (qrIssue) showError(`OS #${result.os_number} criada e link disponível, mas não foi possível gerar o QR Code: ${qrIssue}`);
     else setNotice(`OS #${result.os_number} criada. Link seguro de acompanhamento disponível abaixo.`);
+    showPrintDocument("thermal-label");
   }
 
   async function generateTrackingLink() {
@@ -841,6 +871,7 @@ export function WorkOrders({
             <div className="work-order-detail-title"><div><span className="eyebrow">ORDEM DE SERVIÇO</span><h2>OS #{selectedOrder.os_number}</h2></div>{orderQr && <div className="work-order-identification-qr"><img src={orderQr} alt={`QR Code de identificação da OS ${selectedOrder.os_number}`} /><span>Identificação da OS</span></div>}<div className="work-order-toolbar">
               <button type="button" className="button secondary" onClick={() => showPrintDocument("entry")}>Comprovante de entrada</button>
               <button type="button" className="button secondary" onClick={() => showPrintDocument("order")}>Imprimir OS / PDF</button>
+              <button type="button" className="button secondary" onClick={() => showPrintDocument("thermal-label")}>Reimprimir etiqueta 33 × 21</button>
               <button type="button" className="button secondary" disabled={!canEdit || saving} onClick={() => void generateTrackingLink()}>Gerar link seguro</button>
               <select aria-label="Mensagem do WhatsApp" defaultValue="" onChange={(event) => {
                 const messages: Record<string, string> = {
@@ -887,6 +918,8 @@ export function WorkOrders({
               <section><h3>Acessórios recebidos</h3><span>{selectedOrder.accessories.length ? selectedOrder.accessories.join(", ") : "Nenhum acessório marcado"}</span></section>
               <section><h3>Condição física registrada</h3><span>{selectedOrder.physical_condition.length ? selectedOrder.physical_condition.join(", ") : "Sem observações"}</span></section>
               <section className="span-all"><h3>Autorizações do cliente</h3><span>{selectedOrder.customer_authorizations.diagnosis ? "Diagnóstico autorizado" : "Diagnóstico não marcado"} · {selectedOrder.customer_authorizations.data_access ? "Acesso a dados autorizado" : "Acesso a dados não autorizado"}</span></section>
+              <section><h3>Desbloqueio do aparelho</h3><span>{deviceUnlockOptions.find(([value]) => value === selectedOrder.customer_authorizations.device_unlock_type)?.[1] ?? "Não informado"}</span><span>{selectedOrder.customer_authorizations.device_unlock_authorized ? "Cliente autorizou o desbloqueio" : "Desbloqueio não autorizado"}</span></section>
+              <section><h3>iCloud / Buscar iPhone</h3><span>{iCloudStatusOptions.find(([value]) => value === selectedOrder.customer_authorizations.icloud_status)?.[1] ?? "Não verificado"}</span><span>Senha não registrada; acesso feito pelo cliente no aparelho.</span></section>
               <section className="span-all"><h3>Observações internas</h3><p>{selectedOrder.internal_notes || "Sem observações internas."}</p></section>
             </div>}
 
@@ -1029,8 +1062,8 @@ export function WorkOrders({
 
             {activeTab === "history" && <ol className="work-order-timeline">{events.map((entry) => <li key={entry.id}><span className="timeline-dot" /><div><strong>{entry.title}</strong><time>{dateTime(entry.created_at)}</time>{entry.actor_id && <small>{team.find((member) => member.id === entry.actor_id)?.full_name ?? "Usuário da equipe"}</small>}</div></li>)}{!events.length && <li>O histórico será registrado automaticamente nesta OS.</li>}</ol>}
           </div>
-          {printDocument && <div className={`work-order-print-document ${printDocument === "label" ? "work-order-print-label" : ""}`}>
-            {printDocument === "label" ? <>
+          {printDocument && <div className={`work-order-print-document ${printDocument === "label" ? "work-order-print-label" : ""} ${printDocument === "thermal-label" ? "work-order-print-thermal-label" : ""}`}>
+            {printDocument === "thermal-label" ? <div className="work-order-thermal-label-cell"><strong>OS #{selectedOrder.os_number}</strong><span>{selectedOrder.customer_phone || "Telefone não informado"}</span></div> : printDocument === "label" ? <>
               {orderQr && <img className="work-order-print-qr" src={orderQr} alt={`QR Code de identificação da OS ${selectedOrder.os_number}`} />}
               <h1>OS #{selectedOrder.os_number}</h1>
               <p>{selectedOrder.customer_name}</p>
@@ -1074,6 +1107,15 @@ export function WorkOrders({
               <label>Cor<input value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })} /></label>
               <label>IMEI<input inputMode="numeric" maxLength={20} value={draft.imei} onChange={(event) => setDraft({ ...draft, imei: event.target.value })} /></label>
               <label>Número de série<input value={draft.serial_number} onChange={(event) => setDraft({ ...draft, serial_number: event.target.value })} /></label>
+              <div className="span-all work-order-access-metadata">
+                <h3>Acesso seguro ao aparelho</h3>
+                <div className="work-order-access-fields">
+                  <label>Tipo de bloqueio<select value={draft.device_unlock_type} onChange={(event) => setDraft({ ...draft, device_unlock_type: event.target.value as DeviceUnlockType })}>{deviceUnlockOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+                  <label className="work-order-check"><input type="checkbox" checked={draft.device_unlock_authorized} onChange={(event) => setDraft({ ...draft, device_unlock_authorized: event.target.checked })} />Cliente autoriza o desbloqueio para testes</label>
+                  <label>iPhone / iCloud — status<select value={draft.icloud_status} onChange={(event) => setDraft({ ...draft, icloud_status: event.target.value as ICloudStatus })}>{iCloudStatusOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+                </div>
+                <p className="field-hint">Não informe nem registre senhas ou padrões nesta OS. O cliente deve desenhar o padrão ou digitar senhas diretamente no aparelho; o acesso ao iCloud também deve ser feito pelo cliente.</p>
+              </div>
               <label>Prioridade<select value={draft.priority} onChange={(event) => setDraft({ ...draft, priority: event.target.value as Priority })}>{Object.entries(priorityNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
               <label>Prazo previsto<input type="datetime-local" value={draft.due_at} onChange={(event) => setDraft({ ...draft, due_at: event.target.value })} /></label>
               <label>Técnico responsável<select value={draft.technician_id} onChange={(event) => setDraft({ ...draft, technician_id: event.target.value })}><option value="">Atribuir depois</option>{team.filter((member) => ["technician", "admin", "manager"].includes(member.role)).map((member) => <option value={member.id} key={member.id}>{member.full_name}</option>)}</select></label>

@@ -28,6 +28,8 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 
 - As migrations `20261225143000_create_work_orders.sql` e `20261225160000_extend_work_order_intake.sql` criam as tabelas/funções, o cadastro atômico de cliente com a OS, a classificação das fotos por face, políticas RLS e o bucket privado de fotos. A migration `20261225163000_fix_work_order_crypto_search_path.sql` configura com segurança o caminho das funções de token da OS. Aplique-as no Supabase antes de usar esses fluxos.
 - Na abertura da OS, selecione um cliente existente ou cadastre nome e telefone; o cadastro do cliente e a OS são confirmados juntos. A descrição do defeito é obrigatória.
+- O cadastro guarda apenas o tipo de bloqueio, autorização e status do iCloud; não registre senhas ou padrões. O cliente deve digitá-los/desenhá-los diretamente no aparelho.
+- Ao criar a OS, a impressão térmica é aberta automaticamente para etiqueta 33 × 21 mm em layout de três colunas, com número da OS e telefone do cliente.
 - Na aba **Peças e serviços**, associe produtos usados e serviços cadastrados; também é possível cadastrar um serviço pelo nome e valor sem sair da OS. A página **Serviços** mantém o catálogo compartilhado.
 - A aba **Fotos e anexos** permite tirar foto pela câmera traseira do celular ou escolher imagens, classificando cada imagem por face do aparelho e etapa. O QR de identificação interna é único e permanece disponível na OS; o QR do link de acompanhamento continua protegido por token.
 - O link de acompanhamento pode ser gerado novamente pela OS; isso invalida o link anterior. O QR Code e os documentos são impressos pelo navegador (use “Salvar como PDF” na janela de impressão).
