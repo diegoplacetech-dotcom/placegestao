@@ -11,8 +11,9 @@ declare global {
   }
 }
 
-type Page = "Visão geral" | "Clientes" | "Serviços" | "Estoque" | "Equipe";
+type Page = "Visão geral" | "Clientes" | "Serviços" | "Estoque" | "Equipe" | "PDV" | "NFC-e";
 type CustomerKind = "individual" | "company";
+type PaymentMethod = "cash" | "pix" | "debit_card" | "credit_card" | "boleto" | "store_credit";
 type CustomerDraftField = Exclude<keyof CustomerDraft, "customer_type">;
 type Customer = {
   id: string;
@@ -81,12 +82,45 @@ type Profile = {
   role: string;
   created_at: string;
 };
+type Sale = {
+  id: string;
+  sale_number: number;
+  sale_type: "pdv" | "nfce";
+  customer_name: string | null;
+  total_amount: number;
+  payment_status: "paid" | "partial" | "pending";
+  nfce_status: "not_requested" | "awaiting_provider" | "processing" | "authorized" | "rejected" | "cancelled";
+  created_at: string;
+};
+type Receivable = {
+  id: string;
+  sale_number: number;
+  customer_name: string;
+  installment_number: number;
+  amount: number;
+  due_date: string;
+};
+type CartItem = { product_id: string; quantity: number };
+type PaymentDraft = {
+  method: PaymentMethod;
+  amount: string;
+  installments: string;
+  first_due_date: string;
+};
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const pages: Page[] = ["Visão geral", "Clientes", "Serviços", "Estoque", "Equipe"];
+const pages: Page[] = ["Visão geral", "Clientes", "Serviços", "Estoque", "PDV", "NFC-e", "Equipe"];
+const paymentMethods: Array<{ value: PaymentMethod; label: string }> = [
+  { value: "cash", label: "Dinheiro" },
+  { value: "pix", label: "Pix" },
+  { value: "debit_card", label: "Cartão de débito" },
+  { value: "credit_card", label: "Cartão de crédito" },
+  { value: "boleto", label: "Boleto (registrar para receber)" },
+  { value: "store_credit", label: "Fiado (contas a receber)" },
+];
 
 function emptyCustomerDraft(): CustomerDraft {
   return {
@@ -177,6 +211,17 @@ function formatPhone(value: string) {
   return value;
 }
 
+function formatCurrency(value: number) {
+  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
+}
+
+function localDateInputValue(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
@@ -193,6 +238,8 @@ function Icon({ name }: { name: string }) {
     box: "m12 3 9 5-9 5-9-5 9-5Zm-9 5v9l9 5 9-5V8m-9 5v9",
     service: "M9 6.75h6m-6 4.5h6m-6 4.5h3m8.25-9.75A2.25 2.25 0 0 0 18 3.75H6A2.25 2.25 0 0 0 3.75 6v12A2.25 2.25 0 0 0 6 20.25h12A2.25 2.25 0 0 0 20.25 18V6Z",
     team: "M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm7-5h6m-3-3v6",
+    cart: "M3 3h2l2.4 12.2a2 2 0 0 0 2 1.6h8.8a2 2 0 0 0 2-1.6L22 7H6m4 13a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm8 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z",
+    receipt: "M4 3h16v18l-3-2-3 2-3-2-3 2-4-2V3Zm4 5h8m-8 4h8m-8 4h5",
     search: "m20 20-4.3-4.3M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z",
     plus: "M12 5v14m-7-7h14",
     close: "m18 6-12 12M6 6l12 12",
@@ -214,11 +261,23 @@ function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [team, setTeam] = useState<Profile[]>([]);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [receivables, setReceivables] = useState<Receivable[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [modal, setModal] = useState<"customer" | "product" | "service" | null>(null);
   const [saving, setSaving] = useState(false);
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [productToAdd, setProductToAdd] = useState("");
+  const [saleCustomerId, setSaleCustomerId] = useState("");
+  const [payments, setPayments] = useState<PaymentDraft[]>([
+    { method: "cash", amount: "", installments: "1", first_due_date: "" },
+  ]);
+  const [saleSaving, setSaleSaving] = useState(false);
+  const [saleError, setSaleError] = useState("");
+  const [saleNotice, setSaleNotice] = useState("");
+  const [checkoutRequestId, setCheckoutRequestId] = useState<string | null>(null);
   const [customerDraft, setCustomerDraft] = useState<CustomerDraft>(emptyCustomerDraft);
   const [cnpjLookup, setCnpjLookup] = useState<CnpjLookup>({ status: "idle", message: "" });
   const manualCustomerFields = useRef(new Set<CustomerDraftField>());
@@ -251,13 +310,15 @@ function App() {
     if (!supabase || !session) return;
     setLoading(true);
     setError("");
-    const [customerResult, productResult, serviceResult, teamResult] = await Promise.all([
+    const [customerResult, productResult, serviceResult, teamResult, salesResult, receivablesResult] = await Promise.all([
       supabase.from("customers").select("id,name,phone,email,customer_type,tax_id,trade_name,created_at").order("created_at", { ascending: false }),
       supabase.from("products").select("id,name,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
       supabase.from("services").select("id,name,price").order("name"),
       supabase.from("profiles").select("id,full_name,role,created_at").order("created_at"),
+      supabase.from("sales").select("id,sale_number,sale_type,customer_name,total_amount,payment_status,nfce_status,created_at").order("created_at", { ascending: false }).limit(30),
+      supabase.from("accounts_receivable").select("id,sale_number,customer_name,installment_number,amount,due_date").eq("status", "pending").order("due_date").limit(100),
     ]);
-    const issue = customerResult.error ?? productResult.error ?? serviceResult.error ?? teamResult.error;
+    const issue = customerResult.error ?? productResult.error ?? serviceResult.error ?? teamResult.error ?? salesResult.error ?? receivablesResult.error;
     if (issue) {
       setError(`Falha ao carregar os dados: ${issue.message}. Confira se a migração do Supabase foi aplicada.`);
     } else {
@@ -265,6 +326,8 @@ function App() {
       setProducts(productResult.data ?? []);
       setServices(serviceResult.data ?? []);
       setTeam(teamResult.data ?? []);
+      setSales(salesResult.data ?? []);
+      setReceivables(receivablesResult.data ?? []);
     }
     setLoading(false);
   }, [session]);
@@ -376,6 +439,146 @@ function App() {
     return services.filter((service) => service.name.toLocaleLowerCase("pt-BR").includes(value));
   }, [services, query]);
   const lowStock = products.filter((product) => product.stock <= product.min_stock);
+  const cartTotal = Number(cart.reduce((total, item) => {
+    const product = products.find(({ id }) => id === item.product_id);
+    return total + (product?.sale_price ?? 0) * item.quantity;
+  }, 0).toFixed(2));
+  const paymentAmountAt = (index: number) => {
+    const payment = payments[index];
+    if (payment.amount.trim()) return Number(payment.amount);
+    const allocated = payments.slice(0, index).reduce((total, line) => total + (line.amount.trim() ? Number(line.amount) : 0), 0);
+    return Math.max(0, Number((cartTotal - allocated).toFixed(2)));
+  };
+  const totalPaidOrScheduled = Number(payments.reduce((total, _payment, index) => total + paymentAmountAt(index), 0).toFixed(2));
+
+  function addProductToCart() {
+    const product = products.find(({ id }) => id === productToAdd);
+    if (!product) {
+      setSaleError("Selecione um produto para adicionar.");
+      return;
+    }
+    if (product.stock < 1) {
+      setSaleError(`O produto "${product.name}" está sem estoque.`);
+      return;
+    }
+    const existing = cart.find((item) => item.product_id === product.id);
+    if (existing && existing.quantity >= product.stock) {
+      setSaleError(`Estoque insuficiente para "${product.name}". Disponível: ${product.stock}.`);
+      return;
+    }
+    setCart((current) => existing
+      ? current.map((item) => item.product_id === product.id ? { ...item, quantity: item.quantity + 1 } : item)
+      : [...current, { product_id: product.id, quantity: 1 }]);
+    setProductToAdd("");
+    setSaleError("");
+  }
+
+  function updateCartQuantity(productId: string, quantity: number) {
+    setCart((current) => current.map((item) => item.product_id === productId
+      ? { ...item, quantity: Math.max(1, Math.floor(quantity) || 1) }
+      : item));
+  }
+
+  function updatePayment(index: number, patch: Partial<PaymentDraft>) {
+    setPayments((current) => current.map((payment, paymentIndex) =>
+      paymentIndex === index ? { ...payment, ...patch } : payment,
+    ));
+  }
+
+  function addPaymentLine() {
+    if (payments.length >= 10) {
+      setSaleError("Cada venda aceita até 10 formas de pagamento.");
+      return;
+    }
+    setPayments((current) => [...current, {
+      method: "pix",
+      amount: "",
+      installments: "1",
+      first_due_date: "",
+    }]);
+    setSaleError("");
+  }
+
+  async function handleCheckout(saleType: "pdv" | "nfce") {
+    if (!supabase || saleSaving) return;
+    setSaleError("");
+    setSaleNotice("");
+    if (cart.length === 0) {
+      setSaleError("Adicione ao menos um produto à venda.");
+      return;
+    }
+    if (payments.some((_payment, index) => !Number.isFinite(paymentAmountAt(index)) || paymentAmountAt(index) <= 0)) {
+      setSaleError("Informe um valor válido e maior que zero para cada forma de pagamento.");
+      return;
+    }
+    if (Math.abs(totalPaidOrScheduled - cartTotal) >= 0.01) {
+      setSaleError(`Os pagamentos totalizam ${new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(totalPaidOrScheduled)}; a venda totaliza ${new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cartTotal)}.`);
+      return;
+    }
+    const deferredPayments = payments.filter(({ method }) => method === "boleto" || method === "store_credit");
+    if (deferredPayments.length > 0 && !saleCustomerId) {
+      setSaleError("Selecione um cliente para boleto ou venda fiada.");
+      return;
+    }
+    if (deferredPayments.some(({ first_due_date }) => !first_due_date)) {
+      setSaleError("Informe o primeiro vencimento de cada pagamento a prazo.");
+      return;
+    }
+
+    const requestId = checkoutRequestId ?? window.crypto.randomUUID();
+    setCheckoutRequestId(requestId);
+    setSaleSaving(true);
+    try {
+      const { data, error: checkoutError } = await supabase.rpc("create_sale", {
+        p_request_id: requestId,
+        p_sale_type: saleType,
+        p_customer_id: saleCustomerId || null,
+        p_items: cart.map(({ product_id, quantity }) => ({ product_id, quantity })),
+        p_payments: payments.map((payment, index) => ({
+          method: payment.method,
+          amount: paymentAmountAt(index),
+          installments: payment.method === "boleto" || payment.method === "store_credit"
+            ? Number(payment.installments)
+            : 1,
+          first_due_date: payment.method === "boleto" || payment.method === "store_credit"
+            ? payment.first_due_date
+            : null,
+        })),
+      });
+      if (checkoutError) {
+        setSaleError(`Não foi possível registrar a venda: ${checkoutError.message}`);
+        return;
+      }
+
+      const result = isRecord(data) ? data : {};
+      const saleNumber = typeof result.sale_number === "number" ? result.sale_number : "—";
+      setSaleNotice(saleType === "nfce"
+        ? `Venda NFC-e #${saleNumber} registrada e estoque atualizado. Atenção: a NFC-e ainda não foi transmitida nem autorizada; falta integrar o provedor fiscal.`
+        : `Venda PDV #${saleNumber} registrada e estoque atualizado.`);
+      setCart([]);
+      setSaleCustomerId("");
+      setPayments([{ method: "cash", amount: "", installments: "1", first_due_date: "" }]);
+      setCheckoutRequestId(null);
+      await loadData();
+    } catch (issue) {
+      setSaleError(`Não foi possível concluir a venda: ${issue instanceof Error ? issue.message : "falha inesperada"}. Tente novamente; a solicitação usa um identificador seguro contra duplicidade.`);
+    } finally {
+      setSaleSaving(false);
+    }
+  }
+
+  async function handleReceiveInstallment(receivableId: string) {
+    if (!supabase) return;
+    setSaleError("");
+    const { error: receiveError } = await supabase.rpc("mark_receivable_paid", {
+      p_receivable_id: receivableId,
+    });
+    if (receiveError) {
+      setSaleError(`Não foi possível registrar o recebimento: ${receiveError.message}`);
+      return;
+    }
+    await loadData();
+  }
 
   function openModal(type: "customer" | "product" | "service") {
     if (type === "customer") {
@@ -593,14 +796,137 @@ function App() {
     );
   }
 
-  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Serviços: "service", Estoque: "box", Equipe: "team" };
+  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Serviços: "service", Estoque: "box", Equipe: "team", PDV: "cart", "NFC-e": "receipt" };
   const pageDescription: Record<Page, string> = {
     "Visão geral": "Acompanhe os números e a rotina da sua loja.",
     Clientes: "Organize os contatos e o histórico de quem confia no seu trabalho.",
     Serviços: "Cadastre os serviços oferecidos e seus valores.",
     Estoque: "Tenha seus produtos e peças sempre sob controle.",
     Equipe: "Veja quem faz parte da sua operação.",
+    PDV: "Registre vendas comuns e acompanhe os recebimentos.",
+    "NFC-e": "Registre uma venda fiscal e acompanhe o estado da integração.",
   };
+
+  const salesCheckout = (saleType: "pdv" | "nfce") => (
+    <>
+      {saleType === "nfce" && <div className="alert error sales-fiscal-warning">
+        A integração com o provedor fiscal ainda não está configurada. O registro abaixo baixa o estoque e cria uma venda marcada como <strong>aguardando integração</strong>; não transmite nem autoriza NFC-e na SEFAZ.
+      </div>}
+      {saleError && <div className="alert error page-alert"><span>{saleError}</span></div>}
+      {saleNotice && <div className="alert success sales-notice" role="status">{saleNotice}</div>}
+      <div className="sales-workspace">
+        <section className="panel checkout-panel">
+          <div className="panel-heading"><div><h2>{saleType === "pdv" ? "Nova venda PDV" : "Nova venda NFC-e"}</h2><p>Os produtos são cobrados pelo preço cadastrado e o estoque é atualizado ao concluir.</p></div></div>
+          <div className="sales-product-add">
+            <label>Produto
+              <select value={productToAdd} onChange={(event) => setProductToAdd(event.target.value)}>
+                <option value="">Selecione produto...</option>
+                {products.map((product) => <option key={product.id} value={product.id} disabled={product.stock < 1}>
+                  {product.name} · {product.sku} · Estoque {product.stock} · {formatCurrency(product.sale_price)}
+                </option>)}
+              </select>
+            </label>
+            <button type="button" className="button secondary" onClick={addProductToCart}><Icon name="plus" />Adicionar</button>
+          </div>
+          <div className="table-wrap">
+            {cart.length === 0 ? <EmptyState title="Venda sem itens" detail="Selecione um produto disponível para começar." /> : <table className="cart-table">
+              <thead><tr><th>PRODUTO</th><th>PREÇO</th><th>QTD.</th><th>TOTAL</th><th></th></tr></thead>
+              <tbody>{cart.map((item) => {
+                const product = products.find(({ id }) => id === item.product_id);
+                if (!product) return null;
+                return <tr key={item.product_id}>
+                  <td><strong>{product.name}</strong><small className="cell-sub">{product.sku} · estoque {product.stock}</small></td>
+                  <td>{formatCurrency(product.sale_price)}</td>
+                  <td><input className="cart-quantity" aria-label={`Quantidade de ${product.name}`} type="number" min="1" max={product.stock} step="1" value={item.quantity} onChange={(event) => updateCartQuantity(item.product_id, Number(event.target.value))} /></td>
+                  <td>{formatCurrency(product.sale_price * item.quantity)}</td>
+                  <td><button type="button" className="text-button" onClick={() => setCart((current) => current.filter(({ product_id }) => product_id !== item.product_id))}>Remover</button></td>
+                </tr>;
+              })}</tbody>
+            </table>}
+          </div>
+          <div className="sales-total"><span>Total da venda</span><strong>{formatCurrency(cartTotal)}</strong></div>
+        </section>
+
+        <section className="panel checkout-panel">
+          <div className="panel-heading"><div><h2>Pagamento</h2><p>É possível dividir o total entre diferentes formas.</p></div></div>
+          <div className="sales-payment-form">
+            <label>Cliente <span className="optional">(obrigatório para boleto e fiado)</span>
+              <select value={saleCustomerId} onChange={(event) => setSaleCustomerId(event.target.value)}>
+                <option value="">Venda sem cliente identificado</option>
+                {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
+              </select>
+            </label>
+            <div className="payment-lines">
+              {payments.map((payment, index) => {
+                const deferred = payment.method === "boleto" || payment.method === "store_credit";
+                return <div className="payment-line" key={index}>
+                  <div className="payment-line-heading"><strong>Forma {index + 1}</strong>{payments.length > 1 && <button type="button" className="text-button" onClick={() => setPayments((current) => current.filter((_, paymentIndex) => paymentIndex !== index))}>Remover</button>}</div>
+                  <label>Forma de pagamento
+                    <select value={payment.method} onChange={(event) => updatePayment(index, {
+                      method: event.target.value as PaymentMethod,
+                      installments: "1",
+                      first_due_date: "",
+                    })}>
+                      {paymentMethods.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label>Valor (R$)
+                    <input type="number" min="0.01" step="0.01" value={payment.amount || paymentAmountAt(index).toFixed(2)} onChange={(event) => updatePayment(index, { amount: event.target.value })} />
+                  </label>
+                  {deferred && <>
+                    <label>Quantidade de parcelas
+                      <input type="number" min="1" max="36" step="1" value={payment.installments} onChange={(event) => updatePayment(index, { installments: event.target.value })} />
+                    </label>
+                    <label>Vencimento da primeira parcela
+                      <input type="date" min={localDateInputValue(new Date())} value={payment.first_due_date} onChange={(event) => updatePayment(index, { first_due_date: event.target.value })} />
+                    </label>
+                    <p className="field-hint">{payment.method === "store_credit"
+                      ? "As parcelas serão lançadas no contas a receber, mensalmente a partir do vencimento informado."
+                      : "A venda será lançada no contas a receber. O boleto bancário ainda não será gerado até integrar um provedor."}</p>
+                  </>}
+                </div>;
+              })}
+            </div>
+            <button type="button" className="button secondary" onClick={addPaymentLine}><Icon name="plus" />Adicionar forma de pagamento</button>
+            <div className={`payment-balance ${Math.abs(totalPaidOrScheduled - cartTotal) < 0.01 ? "balanced" : "unbalanced"}`}>
+              <span>Distribuído</span><strong>{formatCurrency(totalPaidOrScheduled)}</strong><span>Restante</span><strong>{formatCurrency(Math.max(0, cartTotal - totalPaidOrScheduled))}</strong>
+            </div>
+            <button type="button" className="button primary wide" disabled={saleSaving || cart.length === 0} onClick={() => void handleCheckout(saleType)}>
+              {saleSaving ? "Registrando venda…" : saleType === "pdv" ? "Concluir venda PDV" : "Registrar venda NFC-e"}
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <div className="sales-followup-grid">
+        <section className="panel data-panel">
+          <div className="panel-heading"><div><h2>{saleType === "pdv" ? "Vendas recentes" : "Vendas NFC-e"}</h2><p>{saleType === "pdv" ? "Últimas vendas comuns registradas." : "Vendas fiscais e estado atual da integração."}</p></div></div>
+          {sales.filter((sale) => saleType === "nfce" ? sale.sale_type === "nfce" : sale.sale_type === "pdv").length === 0
+            ? <EmptyState title="Nenhuma venda registrada" detail="As vendas concluídas aparecerão aqui." />
+            : <div className="table-wrap"><table><thead><tr><th>VENDA</th><th>CLIENTE</th><th>TOTAL</th><th>PAGAMENTO</th>{saleType === "nfce" && <th>STATUS NFC-e</th>}<th>DATA</th></tr></thead><tbody>
+              {sales.filter((sale) => saleType === "nfce" ? sale.sale_type === "nfce" : sale.sale_type === "pdv").map((sale) => <tr key={sale.id}>
+                <td><strong>#{sale.sale_number}</strong></td><td>{sale.customer_name || "Consumidor"}</td><td>{formatCurrency(sale.total_amount)}</td>
+                <td><span className="badge neutral">{paymentStatusName(sale.payment_status)}</span></td>
+                {saleType === "nfce" && <td><span className="badge warning">{nfceStatusName(sale.nfce_status)}</span></td>}
+                <td>{new Intl.DateTimeFormat("pt-BR").format(new Date(sale.created_at))}</td>
+              </tr>)}
+            </tbody></table></div>}
+        </section>
+        <section className="panel data-panel">
+          <div className="panel-heading"><div><h2>Contas a receber <span className="heading-count">{receivables.length}</span></h2><p>Parcelas pendentes de boleto e venda fiada.</p></div></div>
+          {receivables.length === 0
+            ? <EmptyState title="Sem parcelas pendentes" detail="Vendas a prazo aparecerão aqui para acompanhamento e baixa manual do recebimento." />
+            : <div className="table-wrap"><table><thead><tr><th>CLIENTE</th><th>VENDA</th><th>PARCELA</th><th>VALOR</th><th>VENCIMENTO</th><th></th></tr></thead><tbody>
+              {receivables.map((receivable) => <tr key={receivable.id}>
+                <td>{receivable.customer_name}</td><td>#{receivable.sale_number}</td><td>{receivable.installment_number}</td>
+                <td>{formatCurrency(receivable.amount)}</td><td>{new Intl.DateTimeFormat("pt-BR").format(new Date(`${receivable.due_date}T00:00:00`))}</td>
+                <td><button type="button" className="text-button" onClick={() => void handleReceiveInstallment(receivable.id)}>Confirmar recebimento</button></td>
+              </tr>)}
+            </tbody></table></div>}
+        </section>
+      </div>
+    </>
+  );
 
   return (
     <div className="app-shell">
@@ -638,6 +964,9 @@ function App() {
 
           {error && <div className="alert error page-alert"><span>{error}</span><button onClick={() => void loadData()}>Tentar novamente</button></div>}
           {loading && <div className="loading-inline">Atualizando informações…</div>}
+
+          {page === "PDV" && salesCheckout("pdv")}
+          {page === "NFC-e" && salesCheckout("nfce")}
 
           {page === "Visão geral" && (
             <>
@@ -840,6 +1169,23 @@ function EmptyState({ title, detail, action }: { title: string; detail: string; 
 function roleName(role: string) {
   const names: Record<string, string> = { admin: "Administrador", manager: "Gerente", technician: "Técnico", sales: "Vendas", staff: "Equipe" };
   return names[role] ?? role;
+}
+
+function paymentStatusName(status: Sale["payment_status"]) {
+  const names: Record<Sale["payment_status"], string> = { paid: "Pago", partial: "Parcial", pending: "Pendente" };
+  return names[status];
+}
+
+function nfceStatusName(status: Sale["nfce_status"]) {
+  const names: Record<Sale["nfce_status"], string> = {
+    not_requested: "Não solicitada",
+    awaiting_provider: "Aguardando integração",
+    processing: "Em processamento",
+    authorized: "Autorizada",
+    rejected: "Rejeitada",
+    cancelled: "Cancelada",
+  };
+  return names[status];
 }
 
 export default App;
