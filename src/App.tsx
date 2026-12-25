@@ -269,7 +269,9 @@ function App() {
   const [modal, setModal] = useState<"customer" | "product" | "service" | null>(null);
   const [saving, setSaving] = useState(false);
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [productToAdd, setProductToAdd] = useState("");
+  const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
+  const [productSearch, setProductSearch] = useState("");
+  const productSearchRef = useRef<HTMLInputElement>(null);
   const [saleCustomerId, setSaleCustomerId] = useState("");
   const [payments, setPayments] = useState<PaymentDraft[]>([
     { method: "cash", amount: "", installments: "1", first_due_date: "" },
@@ -451,10 +453,20 @@ function App() {
   };
   const totalPaidOrScheduled = Number(payments.reduce((total, _payment, index) => total + paymentAmountAt(index), 0).toFixed(2));
 
-  function addProductToCart() {
-    const product = products.find(({ id }) => id === productToAdd);
+  const productSearchResults = useMemo(() => {
+    const value = productSearch.trim().toLocaleLowerCase("pt-BR");
+    if (!value) return [];
+    return products.filter((product) =>
+      product.stock > 0
+      && [product.name, product.sku, product.barcode ?? ""]
+        .some((field) => field.toLocaleLowerCase("pt-BR").includes(value)),
+    ).slice(0, 12);
+  }, [products, productSearch]);
+
+  function addProductById(productId: string) {
+    const product = products.find(({ id }) => id === productId);
     if (!product) {
-      setSaleError("Selecione um produto para adicionar.");
+      setSaleError("O produto não foi encontrado. Atualize os dados e tente novamente.");
       return;
     }
     if (product.stock < 1) {
@@ -469,14 +481,57 @@ function App() {
     setCart((current) => existing
       ? current.map((item) => item.product_id === product.id ? { ...item, quantity: item.quantity + 1 } : item)
       : [...current, { product_id: product.id, quantity: 1 }]);
-    setProductToAdd("");
+    setProductSearch("");
     setSaleError("");
+    window.requestAnimationFrame(() => productSearchRef.current?.focus());
+  }
+
+  function handleProductSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    const value = productSearch.trim().toLocaleLowerCase("pt-BR");
+    if (!value) return;
+    const exactMatches = products.filter((product) =>
+      product.stock > 0
+      && (product.sku.toLocaleLowerCase("pt-BR") === value
+        || (product.barcode ?? "").toLocaleLowerCase("pt-BR") === value),
+    );
+    if (exactMatches.length === 1) {
+      addProductById(exactMatches[0].id);
+      return;
+    }
+    if (exactMatches.length > 1) {
+      setSaleError("Este código corresponde a mais de um produto. Selecione o correto na lista.");
+      return;
+    }
+    if (productSearchResults.length === 1) {
+      addProductById(productSearchResults[0].id);
+      return;
+    }
+    setSaleError(productSearchResults.length === 0
+      ? "Nenhum produto disponível corresponde ao código ou à busca."
+      : "Há vários produtos correspondentes. Selecione o correto na lista.");
   }
 
   function updateCartQuantity(productId: string, quantity: number) {
+    setQuantityDrafts((current) => {
+      const { [productId]: _draft, ...remaining } = current;
+      return remaining;
+    });
+    const product = products.find(({ id }) => id === productId);
+    if (product && quantity > product.stock) {
+      setSaleError(`Estoque insuficiente para "${product.name}". Disponível: ${product.stock}.`);
+      return;
+    }
+    if (quantity < 1) {
+      setCart((current) => current.filter(({ product_id }) => product_id !== productId));
+      setSaleError("");
+      return;
+    }
     setCart((current) => current.map((item) => item.product_id === productId
-      ? { ...item, quantity: Math.max(1, Math.floor(quantity) || 1) }
+      ? { ...item, quantity: Math.floor(quantity) }
       : item));
+    setSaleError("");
   }
 
   function updatePayment(index: number, patch: Partial<PaymentDraft>) {
@@ -556,6 +611,7 @@ function App() {
         ? `Venda NFC-e #${saleNumber} registrada e estoque atualizado. Atenção: a NFC-e ainda não foi transmitida nem autorizada; falta integrar o provedor fiscal.`
         : `Venda PDV #${saleNumber} registrada e estoque atualizado.`);
       setCart([]);
+      setQuantityDrafts({});
       setSaleCustomerId("");
       setPayments([{ method: "cash", amount: "", installments: "1", first_due_date: "" }]);
       setCheckoutRequestId(null);
@@ -579,6 +635,28 @@ function App() {
     }
     await loadData();
   }
+
+  const checkoutHandlerRef = useRef(handleCheckout);
+  checkoutHandlerRef.current = handleCheckout;
+
+  useEffect(() => {
+    if (page !== "PDV" && page !== "NFC-e") return;
+    const focusFrame = window.requestAnimationFrame(() => productSearchRef.current?.focus());
+    const handleTerminalShortcut = (event: KeyboardEvent) => {
+      if (event.key === "F2") {
+        event.preventDefault();
+        productSearchRef.current?.focus();
+      } else if (event.key === "F9") {
+        event.preventDefault();
+        void checkoutHandlerRef.current(page === "NFC-e" ? "nfce" : "pdv");
+      }
+    };
+    window.addEventListener("keydown", handleTerminalShortcut);
+    return () => {
+      window.cancelAnimationFrame(focusFrame);
+      window.removeEventListener("keydown", handleTerminalShortcut);
+    };
+  }, [page]);
 
   function openModal(type: "customer" | "product" | "service") {
     if (type === "customer") {
@@ -816,20 +894,35 @@ function App() {
       {saleNotice && <div className="alert success sales-notice" role="status">{saleNotice}</div>}
       <div className="sales-workspace">
         <section className="panel checkout-panel">
-          <div className="panel-heading"><div><h2>{saleType === "pdv" ? "Nova venda PDV" : "Nova venda NFC-e"}</h2><p>Os produtos são cobrados pelo preço cadastrado e o estoque é atualizado ao concluir.</p></div></div>
-          <div className="sales-product-add">
-            <label>Produto
-              <select value={productToAdd} onChange={(event) => setProductToAdd(event.target.value)}>
-                <option value="">Selecione produto...</option>
-                {products.map((product) => <option key={product.id} value={product.id} disabled={product.stock < 1}>
-                  {product.name} · {product.sku} · Estoque {product.stock} · {formatCurrency(product.sale_price)}
-                </option>)}
-              </select>
-            </label>
-            <button type="button" className="button secondary" onClick={addProductToCart}><Icon name="plus" />Adicionar</button>
+          <div className="panel-heading"><div><h2>{saleType === "pdv" ? "Nova venda PDV" : "Nova venda NFC-e"}</h2><p>Os produtos são cobrados pelo preço cadastrado e o estoque é atualizado ao concluir.</p></div><div className="terminal-hotkeys"><span><kbd>F2</kbd> Buscar</span><span><kbd>F9</kbd> Finalizar</span></div></div>
+          <div className="terminal-scanner">
+            <label htmlFor="terminal-product-search">Escaneie o código de barras ou busque um produto</label>
+            <div className="terminal-search-box">
+              <Icon name="search" />
+              <input
+                ref={productSearchRef}
+                id="terminal-product-search"
+                type="search"
+                autoComplete="off"
+                value={productSearch}
+                onChange={(event) => { setProductSearch(event.target.value); setSaleError(""); }}
+                onKeyDown={handleProductSearchKeyDown}
+                placeholder="Leia o código de barras ou digite nome / SKU"
+              />
+              <kbd>ENTER</kbd>
+            </div>
+            <span className="field-hint">O scanner funciona como teclado: leia o código e pressione Enter. F2 volta para a busca.</span>
+            {productSearch && <div className="terminal-product-results" role="list" aria-label="Produtos encontrados">
+              {productSearchResults.map((product) => <button type="button" className="terminal-product" key={product.id} onClick={() => addProductById(product.id)}>
+                <span className="terminal-product-info"><strong>{product.name}</strong><small>{product.sku}{product.barcode ? ` · ${product.barcode}` : ""} · estoque {product.stock}</small></span>
+                <strong className="terminal-product-price">{formatCurrency(product.sale_price)}</strong>
+                <span className="terminal-add-hint">Adicionar</span>
+              </button>)}
+              {productSearchResults.length === 0 && <p className="terminal-no-results">Nenhum produto disponível encontrado.</p>}
+            </div>}
           </div>
           <div className="table-wrap">
-            {cart.length === 0 ? <EmptyState title="Venda sem itens" detail="Selecione um produto disponível para começar." /> : <table className="cart-table">
+            {cart.length === 0 ? <EmptyState title="Venda sem itens" detail="Escaneie um código de barras ou busque pelo nome/SKU para começar." /> : <table className="cart-table">
               <thead><tr><th>PRODUTO</th><th>PREÇO</th><th>QTD.</th><th>TOTAL</th><th></th></tr></thead>
               <tbody>{cart.map((item) => {
                 const product = products.find(({ id }) => id === item.product_id);
@@ -837,9 +930,22 @@ function App() {
                 return <tr key={item.product_id}>
                   <td><strong>{product.name}</strong><small className="cell-sub">{product.sku} · estoque {product.stock}</small></td>
                   <td>{formatCurrency(product.sale_price)}</td>
-                  <td><input className="cart-quantity" aria-label={`Quantidade de ${product.name}`} type="number" min="1" max={product.stock} step="1" value={item.quantity} onChange={(event) => updateCartQuantity(item.product_id, Number(event.target.value))} /></td>
+                  <td><div className="terminal-quantity">
+                    <button type="button" aria-label={`Diminuir ${product.name}`} onClick={() => updateCartQuantity(item.product_id, item.quantity - 1)}>−</button>
+                    <input className="cart-quantity" aria-label={`Quantidade de ${product.name}`} type="number" min="1" max={product.stock} step="1" value={quantityDrafts[item.product_id] ?? item.quantity} onChange={(event) => setQuantityDrafts((current) => ({ ...current, [item.product_id]: event.target.value }))} onBlur={() => {
+                      const draft = quantityDrafts[item.product_id];
+                      if (draft !== undefined && draft.trim()) updateCartQuantity(item.product_id, Number(draft));
+                      else setQuantityDrafts((current) => {
+                        const { [item.product_id]: _draft, ...remaining } = current;
+                        return remaining;
+                      });
+                    }} onKeyDown={(event) => {
+                      if (event.key === "Enter") event.currentTarget.blur();
+                    }} />
+                    <button type="button" aria-label={`Aumentar ${product.name}`} disabled={item.quantity >= product.stock} onClick={() => updateCartQuantity(item.product_id, item.quantity + 1)}>+</button>
+                  </div></td>
                   <td>{formatCurrency(product.sale_price * item.quantity)}</td>
-                  <td><button type="button" className="text-button" onClick={() => setCart((current) => current.filter(({ product_id }) => product_id !== item.product_id))}>Remover</button></td>
+                  <td><button type="button" className="text-button" onClick={() => updateCartQuantity(item.product_id, 0)}>Remover</button></td>
                 </tr>;
               })}</tbody>
             </table>}
@@ -892,7 +998,7 @@ function App() {
               <span>Distribuído</span><strong>{formatCurrency(totalPaidOrScheduled)}</strong><span>Restante</span><strong>{formatCurrency(Math.max(0, cartTotal - totalPaidOrScheduled))}</strong>
             </div>
             <button type="button" className="button primary wide" disabled={saleSaving || cart.length === 0} onClick={() => void handleCheckout(saleType)}>
-              {saleSaving ? "Registrando venda…" : saleType === "pdv" ? "Concluir venda PDV" : "Registrar venda NFC-e"}
+              {saleSaving ? "Registrando venda…" : saleType === "pdv" ? "Concluir venda PDV · F9" : "Registrar venda NFC-e · F9"}
             </button>
           </div>
         </section>
