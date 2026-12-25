@@ -785,7 +785,7 @@ function App() {
           city: optionalValue("city"),
           state: optionalValue("state")?.toUpperCase() ?? null,
           ibge_code: optionalValue("ibge_code"),
-        })
+        }).select("id").single()
       : modal === "product"
       ? await supabase.from("products").insert({
           name: String(values.get("name") ?? "").trim(),
@@ -819,6 +819,9 @@ function App() {
     if (result.error) {
       setError(`Não foi possível salvar: ${result.error.message}`);
     } else {
+      if (modal === "customer" && typeof result.data === "object" && result.data !== null && "id" in result.data && typeof result.data.id === "string") {
+        setSaleCustomerId(result.data.id);
+      }
       setModal(null);
       await loadData();
     }
@@ -956,12 +959,15 @@ function App() {
         <section className="panel checkout-panel">
           <div className="panel-heading"><div><h2>Pagamento</h2><p>É possível dividir o total entre diferentes formas.</p></div></div>
           <div className="sales-payment-form">
-            <label>Cliente <span className="optional">(obrigatório para boleto e fiado)</span>
-              <select value={saleCustomerId} onChange={(event) => setSaleCustomerId(event.target.value)}>
-                <option value="">Venda sem cliente identificado</option>
-                {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
-              </select>
-            </label>
+            <div className="sale-customer-control">
+              <label>Cliente <span className="optional">(obrigatório para boleto e fiado)</span>
+                <select value={saleCustomerId} onChange={(event) => setSaleCustomerId(event.target.value)}>
+                  <option value="">Venda sem cliente identificado</option>
+                  {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
+                </select>
+              </label>
+              <button type="button" className="button secondary sale-add-customer" onClick={() => openModal("customer")}><Icon name="plus" /> Cadastrar cliente</button>
+            </div>
             <div className="payment-lines">
               {payments.map((payment, index) => {
                 const deferred = payment.method === "boleto" || payment.method === "store_credit";
@@ -1004,16 +1010,16 @@ function App() {
         </section>
       </div>
 
-      <div className="sales-followup-grid">
+      {saleType === "nfce" && <div className="sales-followup-grid">
         <section className="panel data-panel">
-          <div className="panel-heading"><div><h2>{saleType === "pdv" ? "Vendas recentes" : "Vendas NFC-e"}</h2><p>{saleType === "pdv" ? "Últimas vendas comuns registradas." : "Vendas fiscais e estado atual da integração."}</p></div></div>
-          {sales.filter((sale) => saleType === "nfce" ? sale.sale_type === "nfce" : sale.sale_type === "pdv").length === 0
+          <div className="panel-heading"><div><h2>Vendas NFC-e</h2><p>Vendas fiscais e estado atual da integração.</p></div></div>
+          {sales.filter((sale) => sale.sale_type === "nfce").length === 0
             ? <EmptyState title="Nenhuma venda registrada" detail="As vendas concluídas aparecerão aqui." />
-            : <div className="table-wrap"><table><thead><tr><th>VENDA</th><th>CLIENTE</th><th>TOTAL</th><th>PAGAMENTO</th>{saleType === "nfce" && <th>STATUS NFC-e</th>}<th>DATA</th></tr></thead><tbody>
-              {sales.filter((sale) => saleType === "nfce" ? sale.sale_type === "nfce" : sale.sale_type === "pdv").map((sale) => <tr key={sale.id}>
+            : <div className="table-wrap"><table><thead><tr><th>VENDA</th><th>CLIENTE</th><th>TOTAL</th><th>PAGAMENTO</th><th>STATUS NFC-e</th><th>DATA</th></tr></thead><tbody>
+              {sales.filter((sale) => sale.sale_type === "nfce").map((sale) => <tr key={sale.id}>
                 <td><strong>#{sale.sale_number}</strong></td><td>{sale.customer_name || "Consumidor"}</td><td>{formatCurrency(sale.total_amount)}</td>
                 <td><span className="badge neutral">{paymentStatusName(sale.payment_status)}</span></td>
-                {saleType === "nfce" && <td><span className="badge warning">{nfceStatusName(sale.nfce_status)}</span></td>}
+                <td><span className="badge warning">{nfceStatusName(sale.nfce_status)}</span></td>
                 <td>{new Intl.DateTimeFormat("pt-BR").format(new Date(sale.created_at))}</td>
               </tr>)}
             </tbody></table></div>}
@@ -1030,7 +1036,7 @@ function App() {
               </tr>)}
             </tbody></table></div>}
         </section>
-      </div>
+      </div>}
     </>
   );
 
