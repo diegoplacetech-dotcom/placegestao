@@ -12,6 +12,9 @@ declare global {
 }
 
 type Page = "Visão geral" | "Clientes" | "Serviços" | "Estoque" | "Equipe";
+type ModuleKey = "overview" | "customers" | "services" | "stock" | "team";
+type AccessLevel = "none" | "read" | "manage";
+type DataPermissionKey = "customer_sensitive" | "product_cost";
 type CustomerKind = "individual" | "company";
 type CustomerDraftField = Exclude<keyof CustomerDraft, "customer_type">;
 type Customer = {
@@ -52,7 +55,7 @@ type Product = {
   stock: number;
   min_stock: number;
   sale_price: number;
-  cost_price: number;
+  cost_price: number | null;
   barcode: string | null;
   brand: string | null;
   model: string | null;
@@ -78,8 +81,20 @@ type Service = {
 type Profile = {
   id: string;
   full_name: string;
+  email?: string | null;
   role: string;
   created_at: string;
+  must_change_password?: boolean;
+};
+type TeamDraft = {
+  user_id: string | null;
+  full_name: string;
+  email: string;
+  temporary_password: string;
+  confirm_password: string;
+  role: string;
+  modules: Record<ModuleKey, AccessLevel>;
+  dataPermissions: Record<DataPermissionKey, boolean>;
 };
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -87,6 +102,26 @@ const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 const pages: Page[] = ["Visão geral", "Clientes", "Serviços", "Estoque", "Equipe"];
+const moduleOptions: Array<{ key: ModuleKey; label: string }> = [
+  { key: "overview", label: "Visão geral" },
+  { key: "customers", label: "Clientes" },
+  { key: "services", label: "Serviços" },
+  { key: "stock", label: "Estoque" },
+  { key: "team", label: "Equipe" },
+];
+
+function emptyTeamDraft(member?: Profile): TeamDraft {
+  return {
+    user_id: member?.id ?? null,
+    full_name: member?.full_name ?? "",
+    email: "",
+    temporary_password: "",
+    confirm_password: "",
+    role: member?.role ?? "staff",
+    modules: { overview: "none", customers: "none", services: "none", stock: "none", team: "none" },
+    dataPermissions: { customer_sensitive: false, product_cost: false },
+  };
+}
 
 function emptyCustomerDraft(): CustomerDraft {
   return {
@@ -214,11 +249,17 @@ function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [team, setTeam] = useState<Profile[]>([]);
+  const [currentProfile, setCurrentProfile] = useState<Profile | null>(null);
+  const [currentModuleAccess, setCurrentModuleAccess] = useState<Record<ModuleKey, AccessLevel>>(emptyTeamDraft().modules);
+  const [currentDataAccess, setCurrentDataAccess] = useState<Record<DataPermissionKey, boolean>>(emptyTeamDraft().dataPermissions);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [modal, setModal] = useState<"customer" | "product" | "service" | null>(null);
   const [saving, setSaving] = useState(false);
+  const [teamDraft, setTeamDraft] = useState<TeamDraft | null>(null);
+  const [teamSaving, setTeamSaving] = useState(false);
+  const [passwordDraft, setPasswordDraft] = useState({ password: "", confirmation: "" });
   const [customerDraft, setCustomerDraft] = useState<CustomerDraft>(emptyCustomerDraft);
   const [cnpjLookup, setCnpjLookup] = useState<CnpjLookup>({ status: "idle", message: "" });
   const manualCustomerFields = useRef(new Set<CustomerDraftField>());
@@ -251,13 +292,35 @@ function App() {
     if (!supabase || !session) return;
     setLoading(true);
     setError("");
-    const [customerResult, productResult, serviceResult, teamResult] = await Promise.all([
-      supabase.from("customers").select("id,name,phone,email,customer_type,tax_id,trade_name,created_at").order("created_at", { ascending: false }),
-      supabase.from("products").select("id,name,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
-      supabase.from("services").select("id,name,price").order("name"),
-      supabase.from("profiles").select("id,full_name,role,created_at").order("created_at"),
+    const { data: profileData, error: profileError } = await supabase
+      .from("profiles")
+      .select("id,full_name,role,created_at,must_change_password")
+      .eq("id", session.user.id)
+      .maybeSingle();
+    if (profileError || !profileData) {
+      setError(`Não foi possível carregar seu perfil: ${profileError?.message ?? "perfil não encontrado"}.`);
+      setLoading(false);
+      return;
+    }
+    setCurrentProfile(profileData);
+    if (profileData.must_change_password) {
+      setCustomers([]);
+      setProducts([]);
+      setServices([]);
+      setTeam([]);
+      setLoading(false);
+      return;
+    }
+
+    const [customerResult, productResult, serviceResult, teamResult, modulePermissionResult, dataPermissionResult] = await Promise.all([
+      supabase.from("customer_directory").select("id,name,phone,email,customer_type,tax_id,trade_name,created_at").order("created_at", { ascending: false }),
+      supabase.from("product_catalog").select("id,name,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
+      supabase.from("service_catalog").select("id,name,price").order("name"),
+      supabase.from("team_directory").select("id,full_name,email,role,created_at").order("created_at"),
+      supabase.from("user_module_permissions").select("module_key,access_level").eq("user_id", session.user.id),
+      supabase.from("user_data_permissions").select("data_key,can_view").eq("user_id", session.user.id),
     ]);
-    const issue = customerResult.error ?? productResult.error ?? serviceResult.error ?? teamResult.error;
+    const issue = customerResult.error ?? productResult.error ?? serviceResult.error ?? teamResult.error ?? modulePermissionResult.error ?? dataPermissionResult.error;
     if (issue) {
       setError(`Falha ao carregar os dados: ${issue.message}. Confira se a migração do Supabase foi aplicada.`);
     } else {
@@ -265,6 +328,21 @@ function App() {
       setProducts(productResult.data ?? []);
       setServices(serviceResult.data ?? []);
       setTeam(teamResult.data ?? []);
+      const nextModuleAccess = emptyTeamDraft().modules;
+      for (const permission of modulePermissionResult.data ?? []) {
+        if (moduleOptions.some(({ key }) => key === permission.module_key)) {
+          nextModuleAccess[permission.module_key as ModuleKey] = permission.access_level as AccessLevel;
+        }
+      }
+      setCurrentModuleAccess(nextModuleAccess);
+      const nextDataAccess = emptyTeamDraft().dataPermissions;
+      for (const permission of dataPermissionResult.data ?? []) {
+        const dataKey = String(permission.data_key);
+        if (dataKey === "customer_sensitive" || dataKey === "product_cost") {
+          nextDataAccess[dataKey as DataPermissionKey] = Boolean(permission.can_view);
+        }
+      }
+      setCurrentDataAccess(nextDataAccess);
     }
     setLoading(false);
   }, [session]);
@@ -376,6 +454,40 @@ function App() {
     return services.filter((service) => service.name.toLocaleLowerCase("pt-BR").includes(value));
   }, [services, query]);
   const lowStock = products.filter((product) => product.stock <= product.min_stock);
+  const isAdmin = currentProfile?.role === "admin" && !currentProfile.must_change_password;
+  const moduleForPage: Record<Page, ModuleKey> = {
+    "Visão geral": "overview",
+    Clientes: "customers",
+    Serviços: "services",
+    Estoque: "stock",
+    Equipe: "team",
+  };
+  const canAccessPage = (target: Page) => isAdmin || currentModuleAccess[moduleForPage[target]] !== "none";
+  const canManageModule = (module: ModuleKey) => isAdmin || currentModuleAccess[module] === "manage";
+  const availablePages = pages.filter(canAccessPage);
+  const canViewCustomerSensitive = isAdmin || currentDataAccess.customer_sensitive;
+  const canViewProductCost = isAdmin || currentDataAccess.product_cost;
+  const updateTeamModule = (module: ModuleKey, enabled: boolean, currentLevel: AccessLevel) => {
+    setTeamDraft((current) => current ? {
+      ...current,
+      modules: { ...current.modules, [module]: enabled ? currentLevel === "none" ? "read" : currentLevel : "none" },
+    } : current);
+  };
+  const updateTeamModuleLevel = (module: ModuleKey, level: AccessLevel) => {
+    setTeamDraft((current) => current ? { ...current, modules: { ...current.modules, [module]: level } } : current);
+  };
+  const updateTeamDataPermission = (permission: DataPermissionKey, enabled: boolean) => {
+    setTeamDraft((current) => current ? {
+      ...current,
+      dataPermissions: { ...current.dataPermissions, [permission]: enabled },
+    } : current);
+  };
+
+  useEffect(() => {
+    if (currentProfile && !currentProfile.must_change_password && !canAccessPage(page) && availablePages.length > 0) {
+      setPage(availablePages[0]);
+    }
+  }, [currentProfile, currentModuleAccess, page]);
 
   function openModal(type: "customer" | "product" | "service") {
     if (type === "customer") {
@@ -447,6 +559,118 @@ function App() {
     if (!supabase) return;
     const { error: signOutError } = await supabase.auth.signOut();
     if (signOutError) setError(`Não foi possível sair: ${signOutError.message}`);
+  }
+
+  async function handleInitialPasswordChange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase || !currentProfile?.must_change_password) return;
+    if (passwordDraft.password.length < 12) {
+      setError("A nova senha deve ter pelo menos 12 caracteres.");
+      return;
+    }
+    if (passwordDraft.password !== passwordDraft.confirmation) {
+      setError("As senhas não são iguais.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    const { error: changeError } = await supabase.functions.invoke("complete-initial-password", {
+      body: { new_password: passwordDraft.password },
+    });
+    if (changeError) {
+      setError(`Não foi possível atualizar a senha: ${changeError.message}`);
+    } else {
+      setPasswordDraft({ password: "", confirmation: "" });
+      await loadData();
+    }
+    setSaving(false);
+  }
+
+  async function openTeamPermissions(member: Profile) {
+    if (!supabase || currentProfile?.role !== "admin") return;
+    setError("");
+    const [moduleResult, dataResult] = await Promise.all([
+      supabase.from("user_module_permissions").select("module_key,access_level").eq("user_id", member.id),
+      supabase.from("user_data_permissions").select("data_key,can_view").eq("user_id", member.id),
+    ]);
+    const issue = moduleResult.error ?? dataResult.error;
+    if (issue) {
+      setError(`Não foi possível carregar as permissões: ${issue.message}`);
+      return;
+    }
+    const draft = emptyTeamDraft(member);
+    for (const permission of moduleResult.data ?? []) {
+      if (moduleOptions.some(({ key }) => key === permission.module_key)) {
+        draft.modules[permission.module_key as ModuleKey] = permission.access_level as AccessLevel;
+      }
+    }
+    for (const permission of dataResult.data ?? []) {
+      const dataKey = String(permission.data_key);
+      if (dataKey === "customer_sensitive" || dataKey === "product_cost") {
+        draft.dataPermissions[dataKey as DataPermissionKey] = Boolean(permission.can_view);
+      }
+    }
+    setTeamDraft(draft);
+  }
+
+  async function handleSaveTeamMember(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase || currentProfile?.role !== "admin" || !teamDraft) return;
+    setError("");
+    if (!teamDraft.full_name.trim()) {
+      setError("Informe o nome completo do usuário.");
+      return;
+    }
+    if (!teamDraft.user_id) {
+      if (!teamDraft.email.trim()) {
+        setError("Informe o e-mail do usuário.");
+        return;
+      }
+      if (teamDraft.temporary_password.length < 12) {
+        setError("A senha temporária deve ter pelo menos 12 caracteres.");
+        return;
+      }
+      if (teamDraft.temporary_password !== teamDraft.confirm_password) {
+        setError("As senhas temporárias não são iguais.");
+        return;
+      }
+    }
+
+    setTeamSaving(true);
+    if (teamDraft.user_id) {
+      const { error: configureError } = await supabase.rpc("configure_team_member", {
+        p_user_id: teamDraft.user_id,
+        p_full_name: teamDraft.full_name.trim(),
+        p_role: teamDraft.role,
+        p_module_permissions: teamDraft.modules,
+        p_data_permissions: teamDraft.dataPermissions,
+      });
+      if (configureError) {
+        setError(`Não foi possível salvar as permissões: ${configureError.message}`);
+        setTeamSaving(false);
+        return;
+      }
+    } else {
+      const { data: createData, error: createError } = await supabase.functions.invoke("create-team-user", {
+        body: {
+          email: teamDraft.email.trim(),
+          full_name: teamDraft.full_name.trim(),
+          temporary_password: teamDraft.temporary_password,
+          role: teamDraft.role,
+          module_permissions: teamDraft.modules,
+          data_permissions: teamDraft.dataPermissions,
+        },
+      });
+      if (createError) {
+        const responseError = createData?.error;
+        setError(`Não foi possível criar o usuário: ${typeof responseError === "string" ? responseError : createError.message}`);
+        setTeamSaving(false);
+        return;
+      }
+    }
+    setTeamDraft(null);
+    await loadData();
+    setTeamSaving(false);
   }
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
@@ -593,6 +817,23 @@ function App() {
     );
   }
 
+  if (currentProfile?.must_change_password) {
+    return (
+      <main className="setup-screen">
+        <form className="setup-card login-form" onSubmit={handleInitialPasswordChange}>
+          <div className="brand-mark">P</div>
+          <span className="eyebrow">PRIMEIRO ACESSO</span>
+          <h1>Crie uma nova senha</h1>
+          <p>Por segurança, troque a senha temporária antes de acessar os módulos.</p>
+          <label>Nova senha<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={passwordDraft.password} onChange={(event) => setPasswordDraft((current) => ({ ...current, password: event.target.value }))} /></label>
+          <label>Confirme a nova senha<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={passwordDraft.confirmation} onChange={(event) => setPasswordDraft((current) => ({ ...current, confirmation: event.target.value }))} /></label>
+          {error && <div className="alert error">{error}</div>}
+          <button className="button primary wide" disabled={saving}>{saving ? "Atualizando…" : "Salvar nova senha"}</button>
+        </form>
+      </main>
+    );
+  }
+
   const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Serviços: "service", Estoque: "box", Equipe: "team" };
   const pageDescription: Record<Page, string> = {
     "Visão geral": "Acompanhe os números e a rotina da sua loja.",
@@ -608,7 +849,7 @@ function App() {
         <div className="brand-lockup"><div className="brand-mark">P</div><span>Placetech<span className="brand-light"> Gestão</span></span></div>
         <div className="sidebar-label">MENU PRINCIPAL</div>
         <nav className="nav-list" aria-label="Menu principal">
-          {pages.map((item) => (
+          {availablePages.map((item) => (
             <button key={item} className={`nav-item ${page === item ? "active" : ""}`} onClick={() => { setPage(item); setQuery(""); }}>
               <Icon name={pageIcon[item]} /><span>{item}</span>
               {item === "Estoque" && lowStock.length > 0 && <span className="nav-count">{lowStock.length}</span>}
@@ -633,13 +874,15 @@ function App() {
         <section className="content">
           <div className="page-heading">
             <div><span className="eyebrow">PLACETECH GESTÃO</span><h1>{page}</h1><p>{pageDescription[page]}</p></div>
-            {(page === "Clientes" || page === "Serviços" || page === "Estoque") && <button className="button primary" onClick={() => openModal(page === "Clientes" ? "customer" : page === "Estoque" ? "product" : "service")}><Icon name="plus" />{page === "Clientes" ? "Novo cliente" : page === "Estoque" ? "Novo produto" : "Novo serviço"}</button>}
+            {(page === "Clientes" || page === "Serviços" || page === "Estoque") && canManageModule(moduleForPage[page]) && <button className="button primary" onClick={() => openModal(page === "Clientes" ? "customer" : page === "Estoque" ? "product" : "service")}><Icon name="plus" />{page === "Clientes" ? "Novo cliente" : page === "Estoque" ? "Novo produto" : "Novo serviço"}</button>}
+            {page === "Equipe" && isAdmin && <button className="button primary" onClick={() => setTeamDraft(emptyTeamDraft())}><Icon name="plus" />Novo usuário</button>}
           </div>
 
           {error && <div className="alert error page-alert"><span>{error}</span><button onClick={() => void loadData()}>Tentar novamente</button></div>}
           {loading && <div className="loading-inline">Atualizando informações…</div>}
+          {availablePages.length === 0 && <div className="panel empty-state"><h3>Nenhum módulo liberado</h3><p>Peça a um administrador para configurar seu acesso.</p></div>}
 
-          {page === "Visão geral" && (
+          {canAccessPage(page) && page === "Visão geral" && (
             <>
               <div className="welcome-strip"><div><span className="welcome-icon">✦</span><span><strong>Bom trabalho, {session.user.email?.split("@")[0]}!</strong><small>Veja um resumo da sua operação hoje.</small></span></div><span className="welcome-date">{new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "numeric", month: "long" }).format(new Date())}</span></div>
               <div className="stats-grid">
@@ -650,37 +893,37 @@ function App() {
               </div>
               <div className="dashboard-grid">
                 <section className="panel inventory-panel">
-                  <div className="panel-heading"><div><h2>Atenção ao estoque</h2><p>Produtos no limite ou abaixo do mínimo</p></div><button className="text-button" onClick={() => setPage("Estoque")}>Ver estoque <Icon name="arrow" /></button></div>
+                  <div className="panel-heading"><div><h2>Atenção ao estoque</h2><p>Produtos no limite ou abaixo do mínimo</p></div>{canAccessPage("Estoque") && <button className="text-button" onClick={() => setPage("Estoque")}>Ver estoque <Icon name="arrow" /></button>}</div>
                   {lowStock.length === 0 ? <EmptyState title="Estoque em dia" detail="Quando algum produto atingir o mínimo, ele aparecerá aqui." /> : <div className="table-wrap"><table><thead><tr><th>PRODUTO</th><th>CATEGORIA</th><th>EM ESTOQUE</th><th>STATUS</th></tr></thead><tbody>{lowStock.slice(0, 5).map((product) => <tr key={product.id}><td><strong>{product.name}</strong><small className="cell-sub">{product.sku}</small></td><td>{product.category}</td><td>{product.stock} un.</td><td><span className="badge warning">Mínimo: {product.min_stock}</span></td></tr>)}</tbody></table></div>}
                 </section>
                 <section className="panel quick-panel">
                   <div className="panel-heading"><div><h2>Acesso rápido</h2><p>Cadastre o que você precisa</p></div></div>
-                  <button className="quick-action" onClick={() => { setPage("Clientes"); openModal("customer"); }}><span className="quick-icon blue-bg"><Icon name="people" /></span><span><strong>Novo cliente</strong><small>Adicione um contato à base</small></span><Icon name="arrow" /></button>
-                  <button className="quick-action" onClick={() => { setPage("Estoque"); openModal("product"); }}><span className="quick-icon purple-bg"><Icon name="box" /></span><span><strong>Novo produto</strong><small>Cadastre uma peça ou acessório</small></span><Icon name="arrow" /></button>
+                  {canManageModule("customers") && <button className="quick-action" onClick={() => { setPage("Clientes"); openModal("customer"); }}><span className="quick-icon blue-bg"><Icon name="people" /></span><span><strong>Novo cliente</strong><small>Adicione um contato à base</small></span><Icon name="arrow" /></button>}
+                  {canManageModule("stock") && <button className="quick-action" onClick={() => { setPage("Estoque"); openModal("product"); }}><span className="quick-icon purple-bg"><Icon name="box" /></span><span><strong>Novo produto</strong><small>Cadastre uma peça ou acessório</small></span><Icon name="arrow" /></button>}
                   <div className="tip-card"><span>✦</span><p><strong>Dica para começar</strong><br />Cadastre seus produtos e clientes para acompanhar a operação por aqui.</p></div>
                 </section>
               </div>
             </>
           )}
 
-          {page === "Clientes" && <section className="panel data-panel">
+          {canAccessPage(page) && page === "Clientes" && <section className="panel data-panel">
             <div className="panel-heading"><div><h2>Todos os clientes <span className="heading-count">{customers.length}</span></h2><p>Pesquise e mantenha os contatos da sua loja atualizados.</p></div><SearchBox value={query} onChange={setQuery} placeholder="Buscar cliente..." /></div>
-            {filteredCustomers.length === 0 ? <EmptyState title={query ? "Nenhum cliente encontrado" : "Sua lista de clientes está vazia"} detail={query ? "Tente buscar por outro nome, e-mail, telefone ou documento." : "Cadastre seu primeiro cliente para começar a organizar seus contatos."} action={!query ? <button className="button secondary" onClick={() => openModal("customer")}><Icon name="plus" /> Cadastrar cliente</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>CLIENTE</th><th>CPF/CNPJ</th><th>TELEFONE</th><th>E-MAIL</th><th>CADASTRADO EM</th></tr></thead><tbody>{filteredCustomers.map((customer) => <tr key={customer.id}><td><div className="person-cell"><span className="person-avatar">{customer.name.charAt(0).toUpperCase()}</span><span><strong>{customer.name}</strong><small className="cell-sub">{customer.customer_type === "company" ? customer.trade_name || "Pessoa jurídica" : "Pessoa física"}</small></span></div></td><td>{customer.tax_id ? formatTaxId(customer.tax_id, customer.customer_type) : "—"}</td><td>{customer.phone}</td><td>{customer.email || "—"}</td><td>{new Intl.DateTimeFormat("pt-BR").format(new Date(customer.created_at))}</td></tr>)}</tbody></table></div>}
+            {filteredCustomers.length === 0 ? <EmptyState title={query ? "Nenhum cliente encontrado" : "Sua lista de clientes está vazia"} detail={query ? "Tente buscar por outro nome, e-mail, telefone ou documento." : "Cadastre seu primeiro cliente para começar a organizar seus contatos."} action={!query && canManageModule("customers") ? <button className="button secondary" onClick={() => openModal("customer")}><Icon name="plus" /> Cadastrar cliente</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>CLIENTE</th><th>CPF/CNPJ</th><th>TELEFONE</th><th>E-MAIL</th><th>CADASTRADO EM</th></tr></thead><tbody>{filteredCustomers.map((customer) => <tr key={customer.id}><td><div className="person-cell"><span className="person-avatar">{customer.name.charAt(0).toUpperCase()}</span><span><strong>{customer.name}</strong><small className="cell-sub">{customer.customer_type === "company" ? customer.trade_name || "Pessoa jurídica" : "Pessoa física"}</small></span></div></td><td>{canViewCustomerSensitive ? customer.tax_id ? formatTaxId(customer.tax_id, customer.customer_type) : "—" : "Restrito"}</td><td>{canViewCustomerSensitive ? customer.phone || "—" : "Restrito"}</td><td>{canViewCustomerSensitive ? customer.email || "—" : "Restrito"}</td><td>{new Intl.DateTimeFormat("pt-BR").format(new Date(customer.created_at))}</td></tr>)}</tbody></table></div>}
           </section>}
 
-          {page === "Serviços" && <section className="panel data-panel">
+          {canAccessPage(page) && page === "Serviços" && <section className="panel data-panel">
             <div className="panel-heading"><div><h2>Serviços cadastrados <span className="heading-count">{services.length}</span></h2><p>Gerencie os serviços oferecidos e seus valores, sem controle de estoque.</p></div><SearchBox value={query} onChange={setQuery} placeholder="Buscar serviço..." /></div>
-            {filteredServices.length === 0 ? <EmptyState title={query ? "Nenhum serviço encontrado" : "Nenhum serviço cadastrado"} detail={query ? "Tente buscar por outro nome." : "Cadastre os serviços oferecidos pela sua empresa."} action={!query ? <button className="button secondary" onClick={() => openModal("service")}><Icon name="plus" /> Cadastrar serviço</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>SERVIÇO</th><th>VALOR</th></tr></thead><tbody>{filteredServices.map((service) => <tr key={service.id}><td><strong>{service.name}</strong></td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(service.price)}</td></tr>)}</tbody></table></div>}
+            {filteredServices.length === 0 ? <EmptyState title={query ? "Nenhum serviço encontrado" : "Nenhum serviço cadastrado"} detail={query ? "Tente buscar por outro nome." : "Cadastre os serviços oferecidos pela sua empresa."} action={!query && canManageModule("services") ? <button className="button secondary" onClick={() => openModal("service")}><Icon name="plus" /> Cadastrar serviço</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>SERVIÇO</th><th>VALOR</th></tr></thead><tbody>{filteredServices.map((service) => <tr key={service.id}><td><strong>{service.name}</strong></td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(service.price)}</td></tr>)}</tbody></table></div>}
           </section>}
 
-          {page === "Estoque" && <section className="panel data-panel">
+          {canAccessPage(page) && page === "Estoque" && <section className="panel data-panel">
             <div className="panel-heading"><div><h2>Produtos e peças <span className="heading-count">{products.length}</span></h2><p>Acompanhe estoque, preços e classificação fiscal dos produtos.</p></div><SearchBox value={query} onChange={setQuery} placeholder="Buscar produto, SKU, GTIN ou NCM..." /></div>
-            {filteredProducts.length === 0 ? <EmptyState title={query ? "Nenhum produto encontrado" : "Seu catálogo está vazio"} detail={query ? "Tente buscar por nome, categoria, SKU, GTIN ou NCM." : "Cadastre peças e acessórios para acompanhar os níveis de estoque."} action={!query ? <button className="button secondary" onClick={() => setModal("product")}><Icon name="plus" /> Cadastrar produto</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>PRODUTO</th><th>CATEGORIA</th><th>SKU / GTIN</th><th>NCM / CEST</th><th>ESTOQUE</th><th>PREÇO DE VENDA</th></tr></thead><tbody>{filteredProducts.map((product) => <tr key={product.id}><td><strong>{product.name}</strong>{(product.brand || product.model) && <small className="cell-sub">{[product.brand, product.model].filter(Boolean).join(" · ")}</small>}</td><td>{product.category}</td><td><span className="sku">{product.sku}</span>{product.barcode && <small className="cell-sub">{product.barcode}</small>}</td><td>{product.ncm || "—"}{product.cest && <small className="cell-sub">{product.cest}</small>}</td><td><span className={product.stock <= product.min_stock ? "stock-low" : ""}>{product.stock} {product.unit}</span>{product.stock <= product.min_stock && <small className="cell-sub">Mínimo: {product.min_stock}</small>}</td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(product.sale_price)}</td></tr>)}</tbody></table></div>}
+            {filteredProducts.length === 0 ? <EmptyState title={query ? "Nenhum produto encontrado" : "Seu catálogo está vazio"} detail={query ? "Tente buscar por nome, categoria, SKU, GTIN ou NCM." : "Cadastre peças e acessórios para acompanhar os níveis de estoque."} action={!query && canManageModule("stock") ? <button className="button secondary" onClick={() => setModal("product")}><Icon name="plus" /> Cadastrar produto</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>PRODUTO</th><th>CATEGORIA</th><th>SKU / GTIN</th><th>NCM / CEST</th><th>ESTOQUE</th>{canViewProductCost && <th>CUSTO</th>}<th>PREÇO DE VENDA</th></tr></thead><tbody>{filteredProducts.map((product) => <tr key={product.id}><td><strong>{product.name}</strong>{(product.brand || product.model) && <small className="cell-sub">{[product.brand, product.model].filter(Boolean).join(" · ")}</small>}</td><td>{product.category}</td><td><span className="sku">{product.sku}</span>{product.barcode && <small className="cell-sub">{product.barcode}</small>}</td><td>{product.ncm || "—"}{product.cest && <small className="cell-sub">{product.cest}</small>}</td><td><span className={product.stock <= product.min_stock ? "stock-low" : ""}>{product.stock} {product.unit}</span>{product.stock <= product.min_stock && <small className="cell-sub">Mínimo: {product.min_stock}</small>}</td>{canViewProductCost && <td>{product.cost_price === null ? "—" : new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(product.cost_price)}</td>}<td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(product.sale_price)}</td></tr>)}</tbody></table></div>}
           </section>}
 
-          {page === "Equipe" && <section className="panel data-panel">
-            <div className="panel-heading"><div><h2>Equipe <span className="heading-count">{team.length}</span></h2><p>Usuários com acesso ao sistema da sua loja.</p></div></div>
-            {team.length === 0 ? <EmptyState title="Nenhum perfil encontrado" detail="Crie um usuário em Authentication → Users no Supabase. O perfil será criado automaticamente quando a migração estiver ativa." /> : <div className="table-wrap"><table><thead><tr><th>PESSOA</th><th>FUNÇÃO</th><th>DESDE</th></tr></thead><tbody>{team.map((member) => <tr key={member.id}><td><div className="person-cell"><span className="person-avatar">{member.full_name.charAt(0).toUpperCase()}</span><strong>{member.full_name}</strong></div></td><td><span className="badge neutral">{roleName(member.role)}</span></td><td>{new Intl.DateTimeFormat("pt-BR").format(new Date(member.created_at))}</td></tr>)}</tbody></table></div>}
+          {canAccessPage(page) && page === "Equipe" && <section className="panel data-panel">
+            <div className="panel-heading"><div><h2>Equipe <span className="heading-count">{team.length}</span></h2><p>{isAdmin ? "Convide usuários e defina os módulos e dados que cada um pode acessar." : "Usuários com acesso ao sistema da sua loja."}</p></div></div>
+            {team.length === 0 ? <EmptyState title="Nenhum perfil encontrado" detail="Não há perfis disponíveis para exibir." action={isAdmin ? <button className="button secondary" onClick={() => setTeamDraft(emptyTeamDraft())}><Icon name="plus" /> Novo usuário</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>PESSOA</th>{isAdmin && <th>E-MAIL</th>}<th>FUNÇÃO</th><th>DESDE</th>{isAdmin && <th>PERMISSÕES</th>}</tr></thead><tbody>{team.map((member) => <tr key={member.id}><td><div className="person-cell"><span className="person-avatar">{member.full_name.charAt(0).toUpperCase()}</span><strong>{member.full_name}</strong></div></td>{isAdmin && <td>{member.email || "—"}</td>}<td><span className="badge neutral">{roleName(member.role)}</span></td><td>{new Intl.DateTimeFormat("pt-BR").format(new Date(member.created_at))}</td>{isAdmin && <td><button className="text-button" onClick={() => void openTeamPermissions(member)}>Gerenciar acesso</button></td>}</tr>)}</tbody></table></div>}
           </section>}
         </section>
       </main>
@@ -820,6 +1063,50 @@ function App() {
         </>}
         {error && <div className="alert error">{error}</div>}
         <div className="modal-actions"><button type="button" className="button secondary" onClick={() => setModal(null)}>Cancelar</button><button className="button primary" disabled={saving || (modal === "customer" && cnpjLookup.status === "loading")}>{saving ? "Salvando…" : cnpjLookup.status === "loading" && modal === "customer" ? "Consultando CNPJ…" : "Salvar cadastro"}</button></div>
+      </form></div>}
+      {teamDraft && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !teamSaving) setTeamDraft(null); }}><form className="modal-card team-modal" onSubmit={handleSaveTeamMember}>
+        <div className="modal-heading"><div><span className="eyebrow">EQUIPE</span><h2>{teamDraft.user_id ? "Permissões do usuário" : "Novo usuário"}</h2></div><button type="button" className="icon-button" aria-label="Fechar" disabled={teamSaving} onClick={() => setTeamDraft(null)}><Icon name="close" /></button></div>
+        <div className="customer-grid">
+          <label className="span-2">Nome completo<input required maxLength={120} value={teamDraft.full_name} onChange={(event) => setTeamDraft((current) => current ? { ...current, full_name: event.target.value } : current)} /></label>
+          {teamDraft.user_id ? <label className="span-2">E-mail<input readOnly value={team.find((member) => member.id === teamDraft.user_id)?.email ?? ""} /></label> : <>
+            <label className="span-2">E-mail de acesso<input required type="email" autoComplete="off" maxLength={254} value={teamDraft.email} onChange={(event) => setTeamDraft((current) => current ? { ...current, email: event.target.value } : current)} placeholder="usuario@empresa.com" /></label>
+            <label>Senha temporária <span className="optional">(mínimo 12 caracteres)</span><input required type="password" autoComplete="new-password" minLength={12} maxLength={128} value={teamDraft.temporary_password} onChange={(event) => setTeamDraft((current) => current ? { ...current, temporary_password: event.target.value } : current)} /></label>
+            <label>Confirmar senha temporária<input required type="password" autoComplete="new-password" minLength={12} maxLength={128} value={teamDraft.confirm_password} onChange={(event) => setTeamDraft((current) => current ? { ...current, confirm_password: event.target.value } : current)} /></label>
+          </>}
+          <label className="span-2">Função
+            <select value={teamDraft.role} onChange={(event) => setTeamDraft((current) => current ? { ...current, role: event.target.value } : current)}>
+              <option value="staff">Equipe</option>
+              <option value="sales">Vendas</option>
+              <option value="technician">Técnico</option>
+              <option value="manager">Gerente</option>
+              <option value="admin">Administrador — acesso total</option>
+            </select>
+          </label>
+        </div>
+        <section className="form-section">
+          <div className="form-section-heading"><h3>Acesso aos módulos</h3><span>Desmarcado significa sem acesso</span></div>
+          <div className="permission-list">
+            {moduleOptions.map(({ key, label }) => {
+              const access = teamDraft.modules[key];
+              return <div className="permission-row" key={key}>
+                <label className="permission-checkbox"><input type="checkbox" checked={access !== "none"} onChange={(event) => updateTeamModule(key, event.target.checked, access)} /><span>{label}</span></label>
+                <select aria-label={`Permissão em ${label}`} value={access === "manage" ? "manage" : "read"} disabled={access === "none"} onChange={(event) => updateTeamModuleLevel(key, event.target.value as AccessLevel)}>
+                  <option value="read">Somente visualizar</option>
+                  <option value="manage">Cadastrar e editar</option>
+                </select>
+              </div>;
+            })}
+          </div>
+        </section>
+        <section className="form-section">
+          <div className="form-section-heading"><h3>Dados restritos</h3><span>Marque apenas se o usuário puder ver</span></div>
+          <label className="permission-checkbox"><input type="checkbox" checked={teamDraft.dataPermissions.customer_sensitive} onChange={(event) => updateTeamDataPermission("customer_sensitive", event.target.checked)} /><span>Dados pessoais de clientes (CPF/CNPJ, telefone e e-mail)</span></label>
+          <label className="permission-checkbox"><input type="checkbox" checked={teamDraft.dataPermissions.product_cost} onChange={(event) => updateTeamDataPermission("product_cost", event.target.checked)} /><span>Custo de aquisição dos produtos</span></label>
+        </section>
+        {!teamDraft.user_id && <p className="fiscal-note">A senha temporária deve ser entregue ao usuário por canal seguro. Ele será obrigado a alterá-la no primeiro acesso.</p>}
+        {teamDraft.role === "admin" && <p className="fiscal-note">Administradores sempre têm acesso a todos os módulos e dados restritos.</p>}
+        {error && <div className="alert error">{error}</div>}
+        <div className="modal-actions"><button type="button" className="button secondary" disabled={teamSaving} onClick={() => setTeamDraft(null)}>Cancelar</button><button className="button primary" disabled={teamSaving}>{teamSaving ? "Salvando…" : "Salvar usuário"}</button></div>
       </form></div>}
     </div>
   );
