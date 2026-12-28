@@ -3,6 +3,7 @@ import { SupabaseClient } from "@supabase/supabase-js";
 import QRCode from "qrcode";
 import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from "./CustomerDocument";
 import { CustomerKind, hasValidCustomerDocument, normalizeTaxId } from "./customer-document";
+import { mergeWorkOrderBalances } from "./finance";
 import "./work-orders.css";
 
 type CustomerOption = CustomerReference;
@@ -108,6 +109,7 @@ type WorkOrderPayment = {
   payment_status: "pending" | "paid";
   due_at: string | null;
   paid_at: string | null;
+  settled_amount: number;
 };
 type DeviceFace = "front" | "back" | "left" | "right" | "top" | "bottom" | "other";
 type WorkOrderAttachment = {
@@ -373,21 +375,34 @@ export function WorkOrders({
     setError("");
     setCreatedLink("");
     setTrackingQr("");
-    const [orderResult, itemResult, partResult, paymentResult, attachmentResult, eventResult] = await Promise.all([
+    const useFinancialBalances = import.meta.env.VITE_FINANCE_DRAFT === "true"
+      && ["admin", "manager", "finance", "sales", "staff", "attendant"].includes(role);
+    const [orderResult, itemResult, partResult, paymentResult, attachmentResult, eventResult, balanceResult] = await Promise.all([
       supabase.from("work_orders").select(orderColumns).eq("id", id).single(),
       supabase.from("work_order_items").select("id,work_order_id,item_type,product_id,service_id,description,quantity,unit_cost,unit_price,discount_amount,stock_applied,created_at").eq("work_order_id", id).order("created_at"),
       supabase.from("work_order_parts").select("id,work_order_id,product_id,description,supplier,quantity,unit_cost,unit_price,ordered_at,expected_at,received_at,status").eq("work_order_id", id).order("created_at"),
       supabase.from("work_order_payments").select("id,work_order_id,amount,method,installments,installment_number,payment_status,due_at,paid_at,reference,received_at").eq("work_order_id", id).order("due_at", { ascending: true }),
       supabase.from("work_order_attachments").select("id,object_path,file_name,content_type,photo_stage,device_face,created_at").eq("work_order_id", id).order("created_at", { ascending: false }),
       supabase.from("work_order_events").select("id,event_type,title,details,created_at,actor_id").eq("work_order_id", id).order("created_at", { ascending: false }),
+      useFinancialBalances ? supabase.rpc("finance_work_order_balances", { p_order_id: id }) : Promise.resolve({ data: null, error: null }),
     ]);
-    const issue = orderResult.error ?? itemResult.error ?? partResult.error ?? paymentResult.error ?? attachmentResult.error ?? eventResult.error;
+    const issue = orderResult.error ?? itemResult.error ?? partResult.error ?? paymentResult.error ?? attachmentResult.error ?? eventResult.error ?? balanceResult.error;
     if (issue) {
       setError(`Não foi possível abrir a OS: ${issue.message}`);
       return;
     }
     if (!isOrder(orderResult.data)) {
       setError("A ordem de serviço não foi encontrada.");
+      return;
+    }
+    let orderPayments: WorkOrderPayment[];
+    try {
+      const sourcePayments = (paymentResult.data ?? []) as Omit<WorkOrderPayment, "settled_amount">[];
+      orderPayments = useFinancialBalances
+        ? mergeWorkOrderBalances(sourcePayments, balanceResult.data)
+        : sourcePayments.map((payment) => ({ ...payment, settled_amount: payment.payment_status === "paid" ? Number(payment.amount) : 0 }));
+    } catch (issue) {
+      setError(`Não foi possível carregar os saldos da OS: ${issue instanceof Error ? issue.message : "erro inesperado"}.`);
       return;
     }
     const withUrls = await Promise.all((attachmentResult.data ?? []).map(async (attachment) => {
@@ -406,12 +421,12 @@ export function WorkOrders({
     setSignatureDrawn(Boolean(orderResult.data.delivery_signature));
     setItems((itemResult.data ?? []) as WorkOrderItem[]);
     setParts((partResult.data ?? []) as RequestedPart[]);
-    setPayments((paymentResult.data ?? []) as WorkOrderPayment[]);
+    setPayments(orderPayments);
     setAttachments(withUrls);
     setEvents((eventResult.data ?? []) as WorkOrderEvent[]);
     setActiveTab("overview");
     setShowCreate(false);
-  }, [supabase]);
+  }, [supabase, role]);
 
   const sortedOrders = useMemo(() => [...orders].sort((a, b) => {
     const priority = priorityOrder[a.priority] - priorityOrder[b.priority];
@@ -437,10 +452,10 @@ export function WorkOrders({
   const costTotal = amountFor(items, "unit_cost");
   const profit = estimateTotal - costTotal;
   const margin = estimateTotal > 0 ? profit / estimateTotal * 100 : 0;
-  const paidTotal = payments.reduce((total, payment) => total + (payment.payment_status === "paid" ? Number(payment.amount) : 0), 0);
-  const scheduledTotal = payments.reduce((total, payment) => total + (payment.payment_status === "pending" ? Number(payment.amount) : 0), 0);
-  const balanceDue = Math.max(0, estimateTotal - paidTotal - scheduledTotal);
-  const outstandingBalance = Math.max(0, estimateTotal - paidTotal);
+  const paidTotal = payments.reduce((total, payment) => total + Math.round(payment.settled_amount * 100), 0) / 100;
+  const scheduledTotal = payments.reduce((total, payment) => total + Math.round(Number(payment.amount) * 100) - Math.round(payment.settled_amount * 100), 0) / 100;
+  const balanceDue = Math.max(0, Math.round(estimateTotal * 100) - Math.round(paidTotal * 100) - Math.round(scheduledTotal * 100)) / 100;
+  const outstandingBalance = Math.max(0, Math.round(estimateTotal * 100) - Math.round(paidTotal * 100)) / 100;
   const canEdit = ["admin", "manager", "technician", "sales", "staff", "attendant"].includes(role);
   const canManageTeam = ["admin", "manager"].includes(role);
   const canViewFinance = ["admin", "manager", "finance", "sales", "staff", "attendant"].includes(role);
@@ -1041,7 +1056,10 @@ export function WorkOrders({
 
             {activeTab === "finance" && canViewFinance && <div className="work-order-estimate">
               <div className="work-order-total-strip"><span>Orçamento <strong>{brl(estimateTotal)}</strong></span><span>Recebido <strong>{brl(paidTotal)}</strong></span><span>A receber <strong>{brl(scheduledTotal)}</strong></span><span>Saldo sem previsão <strong>{brl(balanceDue)}</strong></span><span>Saldo total <strong>{brl(outstandingBalance)}</strong></span></div>
-              <div className="table-wrap"><table><thead><tr><th>VENCIMENTO / RECEBIMENTO</th><th>FORMA</th><th>VALOR</th><th>PARCELA</th><th>STATUS</th><th>REFERÊNCIA</th><th></th></tr></thead><tbody>{payments.map((payment) => <tr key={payment.id}><td>{payment.payment_status === "paid" ? dateTime(payment.paid_at) : dateTime(payment.due_at)}</td><td>{paymentOptions.find(([value]) => value === payment.method)?.[1] ?? payment.method}</td><td>{brl(payment.amount)}</td><td>{payment.installment_number}/{payment.installments}</td><td>{payment.payment_status === "paid" ? "Recebido" : "Pendente"}</td><td>{payment.reference || "—"}</td><td>{payment.payment_status === "pending" && <button className="text-button" type="button" onClick={() => void markPaymentPaid(payment)}>Confirmar recebimento</button>}</td></tr>)}{!payments.length && <tr><td colSpan={7}>Nenhum pagamento ou parcela registrada.</td></tr>}</tbody></table></div>
+              <div className="table-wrap"><table><thead><tr><th>VENCIMENTO / RECEBIMENTO</th><th>FORMA</th><th>VALOR</th><th>PARCELA</th><th>STATUS</th><th>REFERÊNCIA</th><th></th></tr></thead><tbody>{payments.map((payment) => {
+                const remaining = Math.round(Number(payment.amount) * 100) - Math.round(payment.settled_amount * 100);
+                return <tr key={payment.id}><td>{remaining === 0 && payment.paid_at ? dateTime(payment.paid_at) : dateTime(payment.due_at)}</td><td>{paymentOptions.find(([value]) => value === payment.method)?.[1] ?? payment.method}</td><td>{brl(payment.amount)}{payment.settled_amount > 0 && remaining > 0 && <span className="field-hint"> · Saldo: {brl(remaining / 100)}</span>}</td><td>{payment.installment_number}/{payment.installments}</td><td>{remaining === 0 ? "Recebido" : payment.settled_amount > 0 ? "Parcial" : "Pendente"}</td><td>{payment.reference || "—"}</td><td>{remaining > 0 && (payment.settled_amount > 0 ? "Solicite a baixa no financeiro" : <button className="text-button" type="button" onClick={() => void markPaymentPaid(payment)}>Confirmar recebimento</button>)}</td></tr>;
+              })}{!payments.length && <tr><td colSpan={7}>Nenhum pagamento ou parcela registrada.</td></tr>}</tbody></table></div>
               <form className="work-order-inline-form" onSubmit={(event) => void addPayment(event)}>
                 <label>Valor a lançar<input required type="number" min="0.01" step="0.01" max={balanceDue} value={paymentDraft.amount} onChange={(event) => setPaymentDraft({ ...paymentDraft, amount: event.target.value })} /></label>
                 <label>Forma<select value={paymentDraft.method} onChange={(event) => setPaymentDraft({ ...paymentDraft, method: event.target.value })}>{paymentOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>

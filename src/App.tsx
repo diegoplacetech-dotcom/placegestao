@@ -6,21 +6,24 @@ import { Customer, CustomerDetails } from "./CustomerDetails";
 import { NfeDrafts } from "./NfeDrafts";
 import { Purchases } from "./Purchases";
 import { Suppliers } from "./Suppliers";
+import { Finance } from "./FinancePage";
 import { ProductImageEditor, ProductImagePicker, ProductThumbnail, useProductImageUrls } from "./ProductImages";
 import { saveProductImage, validateProductImage } from "./product-image";
 import { CustomerKind, documentDigits, formatTaxId, hasValidCustomerDocument, isValidCnpj, isValidCpf, normalizeTaxId } from "./customer-document";
+import { mergeReceivableBalances } from "./finance";
 
 declare global {
   interface ImportMetaEnv {
     readonly VITE_SUPABASE_URL?: string;
     readonly VITE_SUPABASE_ANON_KEY?: string;
+    readonly VITE_FINANCE_DRAFT?: string;
   }
   interface ImportMeta {
     readonly env: ImportMetaEnv;
   }
 }
 
-type Page = "Visão geral" | "Clientes" | "Fornecedores" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Compras" | "Equipe" | "PDV" | "NFC-e" | "NF-e";
+type Page = "Visão geral" | "Clientes" | "Fornecedores" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Compras" | "Financeiro" | "Equipe" | "PDV" | "NFC-e" | "NF-e";
 type PaymentMethod = "cash" | "pix" | "debit_card" | "credit_card" | "boleto" | "store_credit";
 type CustomerDraftField = Exclude<keyof CustomerDraft, "customer_type">;
 type CustomerDraft = {
@@ -97,6 +100,8 @@ type Receivable = {
   customer_name: string;
   installment_number: number;
   amount: number;
+  financial_amount: number;
+  settled_amount: number;
   due_date: string;
 };
 type CartItem = { product_id: string; quantity: number };
@@ -111,7 +116,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Ordens de Serviço", "Serviços", "Estoque", "Compras", "PDV", "NFC-e", "NF-e", "Equipe"];
+const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Ordens de Serviço", "Serviços", "Estoque", "Compras", "Financeiro", "PDV", "NFC-e", "NF-e", "Equipe"];
 const paymentMethods: Array<{ value: PaymentMethod; label: string }> = [
   { value: "cash", label: "Dinheiro" },
   { value: "pix", label: "Pix" },
@@ -207,6 +212,7 @@ function App() {
   const [team, setTeam] = useState<Profile[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
   const [receivables, setReceivables] = useState<Receivable[]>([]);
+  const [receivablesAvailable, setReceivablesAvailable] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -265,30 +271,46 @@ function App() {
     };
   }, []);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (throwOnFailure = false) => {
     if (!supabase || !session) return;
     setLoading(true);
     setError("");
-    const [customerResult, productResult, serviceResult, teamResult, salesResult, receivablesResult] = await Promise.all([
-      supabase.from("customers").select("id,name,phone,email,customer_type,tax_id,trade_name,state_registration,municipal_registration,icms_registration_status,postal_code,street,number,complement,neighborhood,city,state,ibge_code,is_active,created_at").order("created_at", { ascending: false }),
-      supabase.from("products").select("id,name,image_path,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
-      supabase.from("services").select("id,name,price").order("name"),
-      supabase.from("profiles").select("id,full_name,role,created_at").order("created_at"),
-      supabase.from("sales").select("id,sale_number,sale_type,customer_name,total_amount,payment_status,nfce_status,created_at").order("created_at", { ascending: false }).limit(30),
-      supabase.from("accounts_receivable").select("id,sale_number,customer_name,installment_number,amount,due_date").eq("status", "pending").order("due_date").limit(100),
-    ]);
-    const issue = customerResult.error ?? productResult.error ?? serviceResult.error ?? teamResult.error ?? salesResult.error ?? receivablesResult.error;
-    if (issue) {
-      setError(`Falha ao carregar os dados: ${issue.message}. Confira se a migração do Supabase foi aplicada.`);
-    } else {
+    setReceivablesAvailable(null);
+    try {
+      const [customerResult, productResult, serviceResult, teamResult, salesResult, receivablesResult] = await Promise.all([
+        supabase.from("customers").select("id,name,phone,email,customer_type,tax_id,trade_name,state_registration,municipal_registration,icms_registration_status,postal_code,street,number,complement,neighborhood,city,state,ibge_code,is_active,created_at").order("created_at", { ascending: false }),
+        supabase.from("products").select("id,name,image_path,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
+        supabase.from("services").select("id,name,price").order("name"),
+        supabase.from("profiles").select("id,full_name,role,created_at").order("created_at"),
+        supabase.from("sales").select("id,sale_number,sale_type,customer_name,total_amount,payment_status,nfce_status,created_at").order("created_at", { ascending: false }).limit(30),
+        supabase.from("accounts_receivable").select("id,sale_number,customer_name,installment_number,amount,due_date").eq("status", "pending").order("due_date").limit(100),
+      ]);
+      const issue = customerResult.error ?? productResult.error ?? serviceResult.error ?? teamResult.error ?? salesResult.error ?? receivablesResult.error;
+      if (issue) throw new Error(issue.message);
+      const originalReceivables = receivablesResult.data ?? [];
+      let updatedReceivables: Receivable[];
+      if (import.meta.env.VITE_FINANCE_DRAFT === "true" && originalReceivables.length) {
+        const balances = await supabase.rpc("finance_receivable_balances", { p_receivable_ids: originalReceivables.map((item) => item.id) });
+        if (balances.error) throw new Error(balances.error.message);
+        updatedReceivables = mergeReceivableBalances(originalReceivables, balances.data);
+      } else {
+        updatedReceivables = originalReceivables.map((item) => ({ ...item, financial_amount: Number(item.amount), settled_amount: 0 }));
+      }
       setCustomers(customerResult.data ?? []);
       setProducts(productResult.data ?? []);
       setServices(serviceResult.data ?? []);
       setTeam(teamResult.data ?? []);
       setSales(salesResult.data ?? []);
-      setReceivables(receivablesResult.data ?? []);
+      setReceivables(updatedReceivables);
+      setReceivablesAvailable(true);
+    } catch (issue) {
+      setReceivablesAvailable(false);
+      const message = issue instanceof Error ? issue.message : "erro de conexão";
+      setError(`Falha ao carregar os dados: ${message}. Confira se a migração do Supabase foi aplicada.`);
+      if (throwOnFailure) throw new Error(message);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, [session]);
 
   useEffect(() => {
@@ -937,7 +959,9 @@ function App() {
     );
   }
 
-  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Fornecedores: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Compras: "cart", Equipe: "team", PDV: "cart", "NFC-e": "receipt", "NF-e": "receipt" };
+  const financeRole = team.find((member) => member.id === session.user.id)?.role ?? "staff";
+  const financeEnabled = import.meta.env.VITE_FINANCE_DRAFT === "true" && ["admin", "manager", "finance"].includes(financeRole);
+  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Fornecedores: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Compras: "cart", Financeiro: "receipt", Equipe: "team", PDV: "cart", "NFC-e": "receipt", "NF-e": "receipt" };
   const pageDescription: Record<Page, string> = {
     "Visão geral": "Acompanhe os números e a rotina da sua loja.",
     Clientes: "Organize os contatos e o histórico de quem confia no seu trabalho.",
@@ -946,6 +970,7 @@ function App() {
     Serviços: "Cadastre os serviços oferecidos e seus valores.",
     Estoque: "Tenha seus produtos e peças sempre sob controle.",
     Compras: "Revise notas de compra e registre entradas no estoque.",
+    Financeiro: "Acompanhe contas, baixas e compromissos financeiros.",
     Equipe: "Veja quem faz parte da sua operação.",
     PDV: "Registre vendas comuns e acompanhe os recebimentos.",
     "NFC-e": "Registre uma venda fiscal e acompanhe o estado da integração.",
@@ -1101,13 +1126,16 @@ function App() {
         </section>
         <section className="panel data-panel">
           <div className="panel-heading"><div><h2>Contas a receber <span className="heading-count">{receivables.length}</span></h2><p>Parcelas pendentes de boleto e venda fiada.</p></div></div>
-          {receivables.length === 0
+          {receivablesAvailable === null ? <p className="field-hint">Carregando parcelas…</p> : !receivablesAvailable ? <p className="field-hint">Não foi possível carregar os saldos das parcelas.</p> : receivables.length === 0
             ? <EmptyState title="Sem parcelas pendentes" detail="Vendas a prazo aparecerão aqui para acompanhamento e baixa manual do recebimento." />
             : <div className="table-wrap"><table><thead><tr><th>CLIENTE</th><th>VENDA</th><th>PARCELA</th><th>VALOR</th><th>VENCIMENTO</th><th></th></tr></thead><tbody>
               {receivables.map((receivable) => <tr key={receivable.id}>
                 <td>{receivable.customer_name}</td><td>#{receivable.sale_number}</td><td>{receivable.installment_number}</td>
-                <td>{formatCurrency(receivable.amount)}</td><td>{new Intl.DateTimeFormat("pt-BR").format(new Date(`${receivable.due_date}T00:00:00`))}</td>
-                <td><button type="button" className="text-button" onClick={() => void handleReceiveInstallment(receivable.id)}>Confirmar recebimento</button></td>
+                <td>{formatCurrency(receivable.financial_amount)}{receivable.settled_amount > 0 && <span className="field-hint"> · Saldo: {formatCurrency((Math.round(receivable.financial_amount * 100) - Math.round(receivable.settled_amount * 100)) / 100)}</span>}</td><td>{new Intl.DateTimeFormat("pt-BR").format(new Date(`${receivable.due_date}T00:00:00`))}</td>
+                <td>{receivable.settled_amount >= receivable.financial_amount ? "Recebida; atualize a lista"
+                  : receivable.settled_amount > 0 || Math.round(receivable.financial_amount * 100) !== Math.round(Number(receivable.amount) * 100)
+                    ? "Solicite a baixa no financeiro"
+                    : <button type="button" className="text-button" onClick={() => void handleReceiveInstallment(receivable.id)}>Confirmar recebimento</button>}</td>
               </tr>)}
             </tbody></table></div>}
         </section>
@@ -1121,7 +1149,7 @@ function App() {
         <div className="brand-lockup"><div className="brand-mark">P</div><span>Placetech<span className="brand-light"> Gestão</span></span></div>
         <div className="sidebar-label">MENU PRINCIPAL</div>
         <nav className="nav-list" aria-label="Menu principal">
-          {pages.map((item) => (
+          {pages.filter((item) => item !== "Financeiro" || financeEnabled).map((item) => (
             <button key={item} className={`nav-item ${page === item ? "active" : ""}`} aria-label={item} title={item} onClick={() => { setPage(item); setQuery(""); }}>
               <Icon name={pageIcon[item]} /><span>{item}</span>
               {item === "Estoque" && lowStock.length > 0 && <span className="nav-count">{lowStock.length}</span>}
@@ -1157,6 +1185,7 @@ function App() {
           {page === "NF-e" && <NfeDrafts supabase={supabase} customers={customers} products={products} />}
           {page === "Fornecedores" && <Suppliers supabase={supabase} />}
           {page === "Compras" && <Purchases supabase={supabase} refreshAppData={loadData} />}
+          {page === "Financeiro" && financeEnabled && <Finance supabase={supabase} userId={session.user.id} role={financeRole} refreshAppData={() => loadData(true)} />}
           {page === "Ordens de Serviço" && supabase && <WorkOrders
             supabase={supabase}
             customers={customers}

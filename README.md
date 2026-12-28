@@ -41,6 +41,24 @@ A confirmação registra os itens e atualiza o estoque em uma transação, imped
 
 Para testar a lógica e a transação de compras em um banco isolado, execute `node --test src/purchase.test.mjs src/purchase-db.test.mjs`.
 
+## Financeiro — em desenvolvimento
+
+Existe uma interface experimental para contas a pagar e receber, recorrências, baixas, estornos, rateios e anexos. Ela fica oculta por padrão. A variável `VITE_FINANCE_DRAFT=true` deve ser usada apenas para desenvolvimento e homologação em ambiente isolado, com o esquema financeiro correspondente.
+
+Os arquivos `supabase/finance_*_draft.sql` ainda são rascunhos, não migrations prontas para produção. **Não os aplique ao banco de produção**: ainda é necessária a consolidação da migration e a homologação dos fluxos com o Supabase real. Operações financeiras não são excluídas fisicamente; contas manuais ou de compras podem ser canceladas após o estorno das baixas. O cancelamento da conta não altera a compra ou o estoque, e uma nova conta poderá ser criada após revisão explícita. É permitida apenas uma conta ativa por compra. Recorrências sem prazo exigem que o usuário solicite a geração até uma data.
+
+Se uma operação ficar sem confirmação de rede, a interface preserva a tentativa na sessão do navegador. Tente novamente ou confira o histórico antes de liberá-la, para evitar duplicidades. Os anexos ficam em um bucket privado; arquivos enviados cujo vínculo não seja concluído podem precisar de verificação administrativa posterior.
+
+O vencimento de ocorrências já geradas pode ser remarcado para depois do fim da recorrência. A data final continua limitando a geração de novas ocorrências.
+
+As telas de vendas e OS exibem saldos financeiros quando a prévia está habilitada. Parcelas de venda ajustadas ou parcialmente recebidas devem ser quitadas no módulo financeiro, não pelo botão antigo. O valor das parcelas de OS já registradas não pode ser alterado no financeiro, embora baixas, estornos e alteração de vencimento sejam permitidos. A redução do orçamento da OS abaixo das parcelas originais também é bloqueada.
+
+Os testes locais incluem `node --test src/finance.test.mjs src/finance-ui.test.mjs src/finance-db.test.mjs src/finance-integration-db.test.mjs src/finance-existing-schema-db.test.mjs`. Eles usam um banco isolado e não substituem a homologação em PostgreSQL/Supabase.
+
+O arquivo `supabase/finance_preflight.sql` contém verificações somente de leitura e retorna contagens de possíveis bloqueios; resultados zerados não substituem a homologação. O arquivo `supabase/finance_candidate.sql` foi preparado para testes e reúne os rascunhos em uma única transação, fora do histórico formal de migrations. Cenários de concorrência também foram exercitados em PostgreSQL local isolado, mas não nos serviços reais do Supabase.
+
+No projeto de produção do Placetech Gestão, o candidato foi executado manualmente em 28/12/2026 e não deve ser reaplicado. A execução manual não registra uma versão no histórico de migrations do Supabase. O módulo continua sem homologação nos serviços reais, e a restauração do backup ainda não foi verificada.
+
 ## NF-e — rascunhos
 
 A página **NF-e** salva rascunhos de venda e devolução de entrada ou saída, avulsos ou vinculados a uma venda identificada da pessoa selecionada. Os itens podem ser informados manualmente, selecionados do catálogo ou importados da venda; a chave de acesso da nota original pode ser informada em devoluções. Pessoas, inclusive fornecedores, devem estar cadastradas em Clientes. Vendas anônimas não podem ser vinculadas a um cliente automaticamente.
@@ -64,7 +82,7 @@ A página **NF-e** salva rascunhos de venda e devolução de entrada ou saída, 
 - A aba **Fotos e anexos** permite tirar foto pela câmera traseira do celular ou escolher imagens, classificando cada imagem por face do aparelho e etapa. O QR de identificação interna é único e permanece disponível na OS; o QR do link de acompanhamento continua protegido por token.
 - O link de acompanhamento pode ser gerado novamente pela OS; isso invalida o link anterior. O QR Code e os documentos são impressos pelo navegador (use “Salvar como PDF” na janela de impressão).
 - As funções de acesso da equipe incluem administrador, atendente, técnico e financeiro; a atribuição é feita pela área de equipe por um administrador/gerente.
-- Os pagamentos da OS são registrados em tabelas próprias e não são lançados como recebíveis de vendas do PDV. A integração contábil com um módulo financeiro geral não está incluída.
+- Os pagamentos da OS são registrados em tabelas próprias e não são lançados como recebíveis de vendas do PDV. A integração com o financeiro geral está em prévia e ainda não está liberada.
 - O envio pelo WhatsApp abre uma mensagem preenchida para conferência e envio manual. O acompanhamento público não expõe IMEI, telefone ou dados financeiros.
 
 ## Publicar na Vercel
@@ -73,4 +91,4 @@ Importe o repositório GitHub como um projeto Vite e adicione `VITE_SUPABASE_URL
 
 ## Limitações de integração
 
-A emissão fiscal real da NFC-e depende de integrar e configurar um provedor/SEFAZ. A OS não substitui um módulo financeiro contábil geral.
+A emissão fiscal real da NFC-e depende de integrar e configurar um provedor/SEFAZ. A prévia financeira não substitui um módulo contábil.
