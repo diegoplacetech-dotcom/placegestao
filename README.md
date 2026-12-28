@@ -12,7 +12,7 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 
 ## Preparar o Supabase
 
-1. Aplique as migrations pendentes em `supabase/migrations` em ordem cronológica, incluindo `20261228150000_purchase_receipts.sql` e `20261228160000_suppliers.sql`. Antes da migration de documentos, verifique e resolva eventuais CPFs/CNPJs duplicados: ela será recusada se houver duplicidades. Se migrations foram executadas manualmente pelo SQL Editor, confira e sincronize o histórico do Supabase antes de usar a CLI; não execute novamente migrations já aplicadas.
+1. Aplique as migrations pendentes em `supabase/migrations` em ordem cronológica, incluindo `20261228150000_purchase_receipts.sql`, `20261228160000_suppliers.sql` e `20261228170000_product_images.sql`. Antes da migration de documentos, verifique e resolva eventuais CPFs/CNPJs duplicados: ela será recusada se houver duplicidades. Se migrations foram executadas manualmente pelo SQL Editor, confira e sincronize o histórico do Supabase antes de usar a CLI; não execute novamente migrations já aplicadas.
 2. Em **Authentication → Users**, crie os usuários da equipe. O perfil é criado automaticamente quando o usuário é criado; o acesso ao sistema usa e-mail e senha do Supabase Auth.
 3. Configure a URL local/de produção em **Authentication → URL Configuration** conforme seu ambiente.
 4. As tabelas ficam protegidas por RLS e só usuários autenticados podem consultar os dados. O registro de venda usa uma função transacional que confere e baixa o estoque compartilhado e cria as parcelas a receber.
@@ -20,6 +20,12 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 Novos clientes exigem CPF válido para pessoa física ou CNPJ válido para pessoa jurídica, sem duplicidades. Clientes antigos sem documento válido devem ser atualizados antes de serem usados em novas OS ou vendas. Vendas sem cliente identificado continuam permitidas, exceto nas formas que já exigem cliente.
 
 Na página **Clientes**, é possível consultar os dados e o histórico de vendas PDV/NFC-e, rascunhos de NF-e e ordens de serviço, editar o cadastro e marcar o cliente como inativo. Inativos não podem ser usados em novas vendas ou OS; reative-os no cadastro quando necessário. Clientes com vendas, OS, rascunhos de NF-e ou contas vinculadas não podem ser excluídos. O histórico de OS respeita as permissões de acesso do usuário.
+
+## Imagens de produtos
+
+Cada produto pode ter uma imagem JPEG, PNG ou WebP de até 5 MB. Selecione a imagem ao cadastrar o produto ou use **Adicionar imagem / Alterar imagem** na página Estoque para produtos existentes. A imagem pode ser substituída ou removida; o arquivo fica no bucket privado `product-images`. Usuários autenticados geram links temporários, que podem ser usados por quem os possuir durante uma hora.
+
+O produto é cadastrado antes do envio da imagem. Se o envio ou vínculo falhar, o sistema informa o erro: consulte o estoque e tente adicionar a imagem ao produto existente, sem cadastrá-lo novamente. Em caso de falha de conexão ou limpeza, pode ser necessário remover arquivos não utilizados do bucket após verificar os vínculos.
 
 ## Compras — entrada no estoque
 

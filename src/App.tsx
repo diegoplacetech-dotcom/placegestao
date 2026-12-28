@@ -6,6 +6,8 @@ import { Customer, CustomerDetails } from "./CustomerDetails";
 import { NfeDrafts } from "./NfeDrafts";
 import { Purchases } from "./Purchases";
 import { Suppliers } from "./Suppliers";
+import { ProductImageEditor, ProductImagePicker, ProductThumbnail, useProductImageUrls } from "./ProductImages";
+import { saveProductImage, validateProductImage } from "./product-image";
 import { CustomerKind, documentDigits, formatTaxId, hasValidCustomerDocument, isValidCnpj, isValidCpf, normalizeTaxId } from "./customer-document";
 
 declare global {
@@ -44,6 +46,7 @@ type CnpjLookup = { status: "idle" | "loading" | "success" | "error"; message: s
 type Product = {
   id: string;
   name: string;
+  image_path: string | null;
   sku: string;
   category: string;
   stock: number;
@@ -209,6 +212,9 @@ function App() {
   const [query, setQuery] = useState("");
   const [modal, setModal] = useState<"customer" | "product" | "service" | null>(null);
   const [saving, setSaving] = useState(false);
+  const [productImage, setProductImage] = useState<File | null>(null);
+  const [imageProduct, setImageProduct] = useState<Product | null>(null);
+  const [imageNotice, setImageNotice] = useState<{ message: string; warning: boolean } | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
   const [productSearch, setProductSearch] = useState("");
@@ -238,6 +244,7 @@ function App() {
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
+  const productImages = useProductImageUrls(supabase, products, page === "Estoque" && Boolean(session));
 
   useEffect(() => {
     if (!supabase) return;
@@ -264,7 +271,7 @@ function App() {
     setError("");
     const [customerResult, productResult, serviceResult, teamResult, salesResult, receivablesResult] = await Promise.all([
       supabase.from("customers").select("id,name,phone,email,customer_type,tax_id,trade_name,state_registration,municipal_registration,icms_registration_status,postal_code,street,number,complement,neighborhood,city,state,ibge_code,is_active,created_at").order("created_at", { ascending: false }),
-      supabase.from("products").select("id,name,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
+      supabase.from("products").select("id,name,image_path,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
       supabase.from("services").select("id,name,price").order("name"),
       supabase.from("profiles").select("id,full_name,role,created_at").order("created_at"),
       supabase.from("sales").select("id,sale_number,sale_type,customer_name,total_amount,payment_status,nfce_status,created_at").order("created_at", { ascending: false }).limit(30),
@@ -623,6 +630,7 @@ function App() {
   }, [page]);
 
   function openModal(type: "customer" | "product" | "service") {
+    if (type === "product") setProductImage(null);
     if (type === "customer") {
       setEditingCustomer(null);
       setCustomerInactive(false);
@@ -750,7 +758,7 @@ function App() {
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || !modal) return;
+    if (!supabase || !modal || saving) return;
     const values = new FormData(event.currentTarget);
     const customerType = values.get("customer_type") === "company" ? "company" : "individual";
     const taxId = normalizeTaxId(String(values.get("tax_id") ?? ""), customerType);
@@ -777,6 +785,13 @@ function App() {
       ["cClassTrib", optionalValue("cclasstrib"), /^\d{6}$/],
     ] as const;
     if (modal === "product") {
+      if (productImage) {
+        const imageError = validateProductImage(productImage);
+        if (imageError) {
+          setError(imageError);
+          return;
+        }
+      }
       const invalidCode = productFiscalCodes.find(([, code, pattern]) => code !== null && !pattern.test(code));
       if (invalidCode) {
         setError(`${invalidCode[0]} deve conter somente números e ter o tamanho indicado.`);
@@ -833,7 +848,7 @@ function App() {
           cofins_cst: optionalValue("cofins_cst"),
           ibs_cbs_cst: optionalValue("ibs_cbs_cst"),
           cclasstrib: optionalValue("cclasstrib"),
-        })
+        }).select("id").single()
       : await supabase.from("services").insert({
           name: String(values.get("name") ?? "").trim(),
           price: Number(values.get("price")),
@@ -841,12 +856,27 @@ function App() {
     if (result.error) {
       setError(result.error.code === "23505" && modal === "customer" ? "CPF ou CNPJ já cadastrado. Consulte o documento para selecionar o cliente existente." : `Não foi possível salvar: ${result.error.message}`);
     } else {
+      let imageMessage = "";
+      if (modal === "product" && productImage) {
+        if (!result.data || typeof result.data !== "object" || !("id" in result.data) || typeof result.data.id !== "string") {
+          imageMessage = "O produto foi cadastrado, mas não foi possível identificar seu cadastro para enviar a imagem.";
+        } else {
+          try {
+            const warning = await saveProductImage(supabase, { id: result.data.id, image_path: null }, productImage);
+            if (warning) imageMessage = warning;
+          } catch (issue) {
+            imageMessage = `O produto foi cadastrado, mas a imagem não foi confirmada: ${issue instanceof Error ? issue.message : "Erro de conexão."} Confira a imagem no estoque antes de tentar novamente.`;
+          }
+        }
+      }
       if (modal === "customer" && !editingCustomer && !customerInactive && (page === "PDV" || page === "NFC-e") && typeof result.data === "object" && result.data !== null && "id" in result.data && typeof result.data.id === "string") {
         setSaleCustomerId(result.data.id);
       }
       if (modal === "customer" && editingCustomer?.id === saleCustomerId && customerInactive) setSaleCustomerId("");
       setModal(null);
+      setProductImage(null);
       await loadData();
+      if (imageMessage) setError(imageMessage);
     }
     setSaving(false);
   }
@@ -1183,7 +1213,9 @@ function App() {
 
           {page === "Estoque" && <section className="panel data-panel">
             <div className="panel-heading"><div><h2>Produtos e peças <span className="heading-count">{products.length}</span></h2><p>Acompanhe estoque, preços e classificação fiscal dos produtos.</p></div><SearchBox value={query} onChange={setQuery} placeholder="Buscar produto, SKU, GTIN ou NCM..." /></div>
-            {filteredProducts.length === 0 ? <EmptyState title={query ? "Nenhum produto encontrado" : "Seu catálogo está vazio"} detail={query ? "Tente buscar por nome, categoria, SKU, GTIN ou NCM." : "Cadastre peças e acessórios para acompanhar os níveis de estoque."} action={!query ? <button className="button secondary" onClick={() => setModal("product")}><Icon name="plus" /> Cadastrar produto</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>PRODUTO</th><th>CATEGORIA</th><th>SKU / GTIN</th><th>NCM / CEST</th><th>ESTOQUE</th><th>PREÇO DE VENDA</th></tr></thead><tbody>{filteredProducts.map((product) => <tr key={product.id}><td><strong>{product.name}</strong>{(product.brand || product.model) && <small className="cell-sub">{[product.brand, product.model].filter(Boolean).join(" · ")}</small>}</td><td>{product.category}</td><td><span className="sku">{product.sku}</span>{product.barcode && <small className="cell-sub">{product.barcode}</small>}</td><td>{product.ncm || "—"}{product.cest && <small className="cell-sub">{product.cest}</small>}</td><td><span className={product.stock <= product.min_stock ? "stock-low" : ""}>{product.stock} {product.unit}</span>{product.stock <= product.min_stock && <small className="cell-sub">Mínimo: {product.min_stock}</small>}</td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(product.sale_price)}</td></tr>)}</tbody></table></div>}
+            {imageNotice && <div className={`alert ${imageNotice.warning ? "error" : "success"} sales-notice`} role={imageNotice.warning ? "alert" : "status"}>{imageNotice.message}</div>}
+            {productImages.error && <div className="alert error sales-notice" role="alert">{productImages.error} <button type="button" className="text-button" onClick={() => void loadData()}>Tentar novamente</button></div>}
+            {filteredProducts.length === 0 ? <EmptyState title={query ? "Nenhum produto encontrado" : "Seu catálogo está vazio"} detail={query ? "Tente buscar por nome, categoria, SKU, GTIN ou NCM." : "Cadastre peças e acessórios para acompanhar os níveis de estoque."} action={!query ? <button className="button secondary" onClick={() => openModal("product")}><Icon name="plus" /> Cadastrar produto</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>IMAGEM</th><th>PRODUTO</th><th>CATEGORIA</th><th>SKU / GTIN</th><th>NCM / CEST</th><th>ESTOQUE</th><th>PREÇO DE VENDA</th><th>AÇÕES</th></tr></thead><tbody>{filteredProducts.map((product) => <tr key={product.id}><td><ProductThumbnail name={product.name} path={product.image_path} url={product.image_path ? productImages.urls[product.image_path] : undefined} /></td><td><strong>{product.name}</strong>{(product.brand || product.model) && <small className="cell-sub">{[product.brand, product.model].filter(Boolean).join(" · ")}</small>}</td><td>{product.category}</td><td><span className="sku">{product.sku}</span>{product.barcode && <small className="cell-sub">{product.barcode}</small>}</td><td>{product.ncm || "—"}{product.cest && <small className="cell-sub">{product.cest}</small>}</td><td><span className={product.stock <= product.min_stock ? "stock-low" : ""}>{product.stock} {product.unit}</span>{product.stock <= product.min_stock && <small className="cell-sub">Mínimo: {product.min_stock}</small>}</td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(product.sale_price)}</td><td><button type="button" className="text-button" onClick={() => { setImageNotice(null); setImageProduct(product); }}>{product.image_path ? "Alterar imagem" : "Adicionar imagem"}</button></td></tr>)}</tbody></table></div>}
           </section>}
 
           {page === "Equipe" && <section className="panel data-panel">
@@ -1193,8 +1225,9 @@ function App() {
         </section>
       </main>
 
-      {modal && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><form className={`modal-card ${modal === "customer" ? "customer-modal" : modal === "product" ? "product-modal" : ""}`} onSubmit={handleSave}>
-        <div className="modal-heading"><div><span className="eyebrow">CADASTRO</span><h2>{modal === "customer" ? editingCustomer ? "Editar cliente" : "Novo cliente" : modal === "product" ? "Novo produto" : "Novo serviço"}</h2></div><button type="button" className="icon-button" aria-label="Fechar" onClick={() => setModal(null)}><Icon name="close" /></button></div>
+      {imageProduct && supabase && <ProductImageEditor supabase={supabase} product={imageProduct} imageUrl={imageProduct.image_path ? productImages.urls[imageProduct.image_path] : undefined} onClose={() => setImageProduct(null)} onUpdated={async (warning) => { setImageProduct(null); await loadData(); setImageNotice({ message: warning ?? "Imagem do produto atualizada.", warning: Boolean(warning) }); }} />}
+      {modal && <div className="modal-backdrop" onMouseDown={(event) => { if (!saving && event.target === event.currentTarget) setModal(null); }}><form className={`modal-card ${modal === "customer" ? "customer-modal" : modal === "product" ? "product-modal" : ""}`} onSubmit={handleSave}>
+        <div className="modal-heading"><div><span className="eyebrow">CADASTRO</span><h2>{modal === "customer" ? editingCustomer ? "Editar cliente" : "Novo cliente" : modal === "product" ? "Novo produto" : "Novo serviço"}</h2></div><button type="button" className="icon-button" aria-label="Fechar" disabled={saving} onClick={() => setModal(null)}><Icon name="close" /></button></div>
         {modal === "customer" ? <>
           <input type="hidden" name="customer_type" value={customerDraft.customer_type} />
           <div className="customer-type-switch" role="group" aria-label="Tipo de pessoa">
@@ -1264,6 +1297,7 @@ function App() {
           <p className="field-hint">Clientes inativos não podem ser selecionados em novas vendas ou ordens de serviço.</p>
           <p className="fiscal-note">Revise os dados antes de emitir: exigências fiscais variam conforme a operação, a UF, o município e o emissor de notas.</p>
         </> : modal === "product" ? <>
+          <ProductImagePicker file={productImage} onChange={setProductImage} disabled={saving} />
           <section className="form-section">
             <div className="form-section-heading"><h3>Identificação do produto</h3><span>Dados comerciais e de rastreio</span></div>
             <div className="customer-grid">
@@ -1327,7 +1361,7 @@ function App() {
           <label>Valor (R$)<input name="price" type="number" required min="0" step="0.01" placeholder="0,00" /></label>
         </>}
         {error && <div className="alert error">{error}</div>}
-        <div className="modal-actions"><button type="button" className="button secondary" onClick={() => setModal(null)}>Cancelar</button><button className="button primary" disabled={saving || (modal === "customer" && cnpjLookup.status === "loading")}>{saving ? "Salvando…" : cnpjLookup.status === "loading" && modal === "customer" ? "Consultando CNPJ…" : "Salvar cadastro"}</button></div>
+        <div className="modal-actions"><button type="button" className="button secondary" disabled={saving} onClick={() => setModal(null)}>Cancelar</button><button className="button primary" disabled={saving || (modal === "customer" && cnpjLookup.status === "loading")}>{saving ? "Salvando…" : cnpjLookup.status === "loading" && modal === "customer" ? "Consultando CNPJ…" : "Salvar cadastro"}</button></div>
       </form></div>}
       {customerDetails && <CustomerDetails supabase={supabase} customer={customerDetails}
         canReadOrders={team.some((member) => member.id === session.user.id && ["admin", "manager", "technician", "sales", "staff", "attendant"].includes(member.role))}

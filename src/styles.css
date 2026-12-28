@@ -72,6 +72,11 @@ svg{width:20px;height:20px;flex:none}
 .purchase-review{display:flex;align-items:center;gap:8px;margin-top:16px}
 .modal-card label.supplier-active{display:flex;align-items:center;gap:8px}
 .modal-card .supplier-active input{width:auto;height:auto}
+.product-thumbnail{width:48px;height:48px;object-fit:cover;border-radius:6px;border:1px solid #eceef3}
+.product-image-placeholder{display:inline-block;width:64px;color:#999eac;font-size:9px;white-space:normal}
+.product-image-picker{display:grid;gap:8px}
+.modal-card .product-image-picker input[type=file]{height:auto;padding:8px}
+.product-image-preview{max-width:180px;max-height:140px;object-fit:contain;border:1px solid #eceef3;border-radius:7px}
 .purchase-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .purchase-file{cursor:pointer;position:relative;overflow:hidden}
 .purchase-file input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
