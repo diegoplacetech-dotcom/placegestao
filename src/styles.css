@@ -67,6 +67,12 @@ svg{width:20px;height:20px;flex:none}
 .stat-detail{grid-column:1/-1;font-size:10px;color:#a0a4b1;align-self:end}
 .dashboard-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(265px,1fr);gap:17px}
 .panel{background:#fff;border:1px solid #eceef3;border-radius:9px}
+.purchase-fields{border:0;margin:0;padding:0;min-width:0}
+.purchase-item{border:1px solid #eceef3;border-radius:8px;margin:12px 0;padding:14px}
+.purchase-review{display:flex;align-items:center;gap:8px;margin-top:16px}
+.purchase-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.purchase-file{cursor:pointer;position:relative;overflow:hidden}
+.purchase-file input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
 .panel-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:19px 20px;border-bottom:1px solid #f0f1f5}
 .panel-heading h2{font:700 14px Manrope,sans-serif;margin:0 0 5px;color:#303448}
 .panel-heading p{font-size:10px;color:#999eac;margin:0}

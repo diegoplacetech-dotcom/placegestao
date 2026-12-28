@@ -12,7 +12,7 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 
 ## Preparar o Supabase
 
-1. No SQL Editor do seu projeto, execute todas as migrations em `supabase/migrations` em ordem cronológica, incluindo `20261228120000_require_customer_tax_id.sql`, `20261228130000_customer_history_and_status.sql` e `20261228140000_nfe_drafts.sql`. Antes da migration de documentos, verifique e resolva eventuais CPFs/CNPJs duplicados: ela será recusada se houver duplicidades.
+1. Aplique as migrations pendentes em `supabase/migrations` em ordem cronológica, incluindo `20261228150000_purchase_receipts.sql`. Antes da migration de documentos, verifique e resolva eventuais CPFs/CNPJs duplicados: ela será recusada se houver duplicidades. Se migrations foram executadas manualmente pelo SQL Editor, confira e sincronize o histórico do Supabase antes de usar a CLI; não execute novamente migrations já aplicadas.
 2. Em **Authentication → Users**, crie os usuários da equipe. O perfil é criado automaticamente quando o usuário é criado; o acesso ao sistema usa e-mail e senha do Supabase Auth.
 3. Configure a URL local/de produção em **Authentication → URL Configuration** conforme seu ambiente.
 4. As tabelas ficam protegidas por RLS e só usuários autenticados podem consultar os dados. O registro de venda usa uma função transacional que confere e baixa o estoque compartilhado e cria as parcelas a receber.
@@ -20,6 +20,16 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 Novos clientes exigem CPF válido para pessoa física ou CNPJ válido para pessoa jurídica, sem duplicidades. Clientes antigos sem documento válido devem ser atualizados antes de serem usados em novas OS ou vendas. Vendas sem cliente identificado continuam permitidas, exceto nas formas que já exigem cliente.
 
 Na página **Clientes**, é possível consultar os dados e o histórico de vendas PDV/NFC-e, rascunhos de NF-e e ordens de serviço, editar o cadastro e marcar o cliente como inativo. Inativos não podem ser usados em novas vendas ou OS; reative-os no cadastro quando necessário. Clientes com vendas, OS, rascunhos de NF-e ou contas vinculadas não podem ser excluídos. O histórico de OS respeita as permissões de acesso do usuário.
+
+## Compras — entrada no estoque
+
+O módulo permite entrada avulsa ou importação manual de XML completo de NF-e modelo 55. Informe fornecedor com CPF/CNPJ válido, número e série da nota; revise cada associação sugerida pelo GTIN ou SKU, ou cadastre um novo produto durante a conferência. Para unidades diferentes, informe o fator de conversão; o resultado precisa ser inteiro porque o estoque atual trabalha com unidades inteiras.
+
+A confirmação registra os itens e atualiza o estoque em uma transação, impedindo repetição por chave da NF-e ou por fornecedor, número e série. Ela não altera os preços de venda nem os custos já cadastrados. A leitura do XML não verifica sua assinatura nem sua autorização na SEFAZ: confirme a autenticidade pelos canais oficiais antes de lançar.
+
+**A busca automática na SEFAZ e a manifestação do destinatário ainda não foram implementadas.** A integração direta exigirá um serviço seguro no servidor, certificado A1, controle de NSU e homologação; não envie certificado ou senha pelo navegador ou ao repositório.
+
+Para testar a lógica e a transação de compras em um banco isolado, execute `node --test src/purchase.test.mjs src/purchase-db.test.mjs`.
 
 ## NF-e — rascunhos
 
