@@ -8,6 +8,7 @@ export type CustomerReference = {
   phone: string;
   customer_type: CustomerKind;
   tax_id: string | null;
+  is_active: boolean;
 };
 
 export function CustomerDocumentInput({ supabase, kind, value, onChange, onFound, excludeId, name, required }: {
@@ -34,7 +35,7 @@ export function CustomerDocumentInput({ supabase, kind, value, onChange, onFound
     if (!valid) return () => { active = false; };
     async function lookup() {
       const { data, error: lookupError } = await supabase.from("customers")
-        .select("id,name,phone,customer_type,tax_id")
+        .select("id,name,phone,customer_type,tax_id,is_active")
         .eq("customer_type", kind).eq("tax_id", normalized).limit(2);
       if (!active) return;
       if (lookupError) {
@@ -62,8 +63,10 @@ export function CustomerDocumentInput({ supabase, kind, value, onChange, onFound
       <div className="modal-card">
         <h2 id="customer-found-title">Cliente já cadastrado</h2>
         <p>{match.name} · {match.phone}</p>
-        <p>Este documento já pertence ao cliente acima.</p>
-        <button type="button" className="button primary" onClick={() => { latest.current.onFound(match); setMatch(null); }}>Continuar com este cliente</button>
+        <p>{match.is_active ? "Este documento já pertence ao cliente acima." : "Este cliente está inativo. Reative o cadastro na página Clientes antes de utilizá-lo."}</p>
+        {match.is_active
+          ? <button type="button" className="button primary" onClick={() => { latest.current.onFound(match); setMatch(null); }}>Continuar com este cliente</button>
+          : <button type="button" className="button secondary" onClick={() => setMatch(null)}>Fechar</button>}
       </div>
     </div>}
   </>;
@@ -88,7 +91,7 @@ export function CustomerDocumentUpdate({ supabase, customer, onUpdated, onClose 
     }
     setSaving(true);
     const { data, error: saveError } = await supabase.from("customers").update({ tax_id: taxId })
-      .eq("id", customer.id).select("id,name,phone,customer_type,tax_id").single();
+      .eq("id", customer.id).select("id,name,phone,customer_type,tax_id,is_active").single();
     setSaving(false);
     if (saveError) {
       setError(saveError.code === "23505" ? "Documento já cadastrado para outro cliente." : `Não foi possível atualizar o documento: ${saveError.message}`);

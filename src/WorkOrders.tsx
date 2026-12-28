@@ -9,7 +9,7 @@ type CustomerOption = CustomerReference;
 type TeamOption = { id: string; full_name: string; role: string };
 type ProductOption = { id: string; name: string; sku: string; stock: number; cost_price: number; sale_price: number };
 type ServiceOption = { id: string; name: string; price: number };
-type WorkOrderStatus = "pending" | "parts_requested" | "repair_started" | "no_repair" | "completed";
+export type WorkOrderStatus = "pending" | "parts_requested" | "repair_started" | "no_repair" | "completed";
 type Priority = "low" | "normal" | "high" | "urgent";
 type DeviceUnlockType = "not_provided" | "pattern" | "alphanumeric";
 type ICloudStatus = "not_applicable" | "not_checked" | "customer_will_sign_in" | "find_my_enabled" | "find_my_disabled";
@@ -163,7 +163,7 @@ type CreateDraft = {
 };
 
 const orderColumns = "id,os_number,customer_id,customer_name,customer_phone,device_type,brand,model,color,imei,serial_number,reported_issue,accessories,physical_condition,internal_notes,customer_authorizations,technician_id,priority,status,due_at,diagnosis,procedures,repair_started_at,repair_finished_at,no_repair_diagnosis,no_repair_tests,no_repair_reason,no_repair_conclusion,completion_description,final_tests,warranty_months,completed_at,estimate_status,estimate_authorized_by,estimate_authorized_at,financial_status,delivery_status,delivered_at,delivered_to,delivery_signature,delivery_accessories,return_of_order_id,created_by,created_at,updated_at";
-const statusNames: Record<WorkOrderStatus, string> = {
+export const statusNames: Record<WorkOrderStatus, string> = {
   pending: "Pendente",
   parts_requested: "Peças solicitadas",
   repair_started: "Reparo iniciado",
@@ -465,6 +465,10 @@ export function WorkOrders({
       return;
     }
     const selectedCustomer = customers.find((customer) => customer.id === draft.customer_id);
+    if (customerMode === "existing" && selectedCustomer && !selectedCustomer.is_active) {
+      showError("Cliente inativo. Reative o cadastro antes de abrir a OS.");
+      return;
+    }
     if (customerMode === "existing" && (!selectedCustomer || !hasValidCustomerDocument(selectedCustomer))) {
       showError("Atualize o CPF ou CNPJ do cliente antes de abrir a OS.");
       if (selectedCustomer) setCustomerToUpdate(selectedCustomer);
@@ -1119,7 +1123,7 @@ export function WorkOrders({
                       const customer = customers.find((item) => item.id === event.target.value);
                       setDraft({ ...draft, customer_id: event.target.value });
                       if (customer && !hasValidCustomerDocument(customer)) setCustomerToUpdate(customer);
-                    }}><option value="">Selecione um cliente cadastrado</option>{customers.map((customer) => <option value={customer.id} key={customer.id}>{customer.name} · {customer.phone}</option>)}</select></label>
+                    }}><option value="">Selecione um cliente cadastrado</option>{customers.filter((customer) => customer.is_active).map((customer) => <option value={customer.id} key={customer.id}>{customer.name} · {customer.phone}</option>)}</select></label>
                   </div>
                   : <div className="work-order-new-customer">
                     <label>Tipo de pessoa<select value={newCustomerDraft.customer_type} onChange={(event) => setNewCustomerDraft({ ...newCustomerDraft, customer_type: event.target.value as CustomerKind, tax_id: "" })}><option value="individual">Pessoa física</option><option value="company">Pessoa jurídica</option></select></label>

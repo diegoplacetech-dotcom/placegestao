@@ -12,12 +12,20 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 
 ## Preparar o Supabase
 
-1. No SQL Editor do seu projeto, execute todas as migrations em `supabase/migrations` em ordem cronológica, incluindo `20261228120000_require_customer_tax_id.sql`. Antes desta última, verifique e resolva eventuais CPFs/CNPJs duplicados: a migration será recusada se houver duplicidades.
+1. No SQL Editor do seu projeto, execute todas as migrations em `supabase/migrations` em ordem cronológica, incluindo `20261228120000_require_customer_tax_id.sql`, `20261228130000_customer_history_and_status.sql` e `20261228140000_nfe_drafts.sql`. Antes da migration de documentos, verifique e resolva eventuais CPFs/CNPJs duplicados: ela será recusada se houver duplicidades.
 2. Em **Authentication → Users**, crie os usuários da equipe. O perfil é criado automaticamente quando o usuário é criado; o acesso ao sistema usa e-mail e senha do Supabase Auth.
 3. Configure a URL local/de produção em **Authentication → URL Configuration** conforme seu ambiente.
 4. As tabelas ficam protegidas por RLS e só usuários autenticados podem consultar os dados. O registro de venda usa uma função transacional que confere e baixa o estoque compartilhado e cria as parcelas a receber.
 
 Novos clientes exigem CPF válido para pessoa física ou CNPJ válido para pessoa jurídica, sem duplicidades. Clientes antigos sem documento válido devem ser atualizados antes de serem usados em novas OS ou vendas. Vendas sem cliente identificado continuam permitidas, exceto nas formas que já exigem cliente.
+
+Na página **Clientes**, é possível consultar os dados e o histórico de vendas PDV/NFC-e, rascunhos de NF-e e ordens de serviço, editar o cadastro e marcar o cliente como inativo. Inativos não podem ser usados em novas vendas ou OS; reative-os no cadastro quando necessário. Clientes com vendas, OS, rascunhos de NF-e ou contas vinculadas não podem ser excluídos. O histórico de OS respeita as permissões de acesso do usuário.
+
+## NF-e — rascunhos
+
+A página **NF-e** salva rascunhos de venda e devolução de entrada ou saída, avulsos ou vinculados a uma venda identificada da pessoa selecionada. Os itens podem ser informados manualmente, selecionados do catálogo ou importados da venda; a chave de acesso da nota original pode ser informada em devoluções. Pessoas, inclusive fornecedores, devem estar cadastradas em Clientes. Vendas anônimas não podem ser vinculadas a um cliente automaticamente.
+
+**Rascunhos não são notas fiscais**, não são transmitidos à SEFAZ e não alteram vendas nem estoque. A estimativa dos itens não inclui tributos, frete ou descontos; dados e regras fiscais ainda precisam ser completados e revisados pela contabilidade. A emissão real depende da escolha e integração de um provedor, configuração segura do emitente e certificado, credenciamento na SEFAZ e testes antes do uso em produção. Nenhum certificado ou senha deve ser cadastrado no navegador.
 
 ## PDV e NFC-e
 

@@ -2,6 +2,8 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
 import { PublicWorkOrderTracking, WorkOrders } from "./WorkOrders";
 import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from "./CustomerDocument";
+import { Customer, CustomerDetails } from "./CustomerDetails";
+import { NfeDrafts } from "./NfeDrafts";
 import { CustomerKind, documentDigits, formatTaxId, hasValidCustomerDocument, isValidCnpj, isValidCpf, normalizeTaxId } from "./customer-document";
 
 declare global {
@@ -14,19 +16,9 @@ declare global {
   }
 }
 
-type Page = "Visão geral" | "Clientes" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Equipe" | "PDV" | "NFC-e";
+type Page = "Visão geral" | "Clientes" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Equipe" | "PDV" | "NFC-e" | "NF-e";
 type PaymentMethod = "cash" | "pix" | "debit_card" | "credit_card" | "boleto" | "store_credit";
 type CustomerDraftField = Exclude<keyof CustomerDraft, "customer_type">;
-type Customer = {
-  id: string;
-  name: string;
-  phone: string;
-  email: string | null;
-  customer_type: CustomerKind;
-  tax_id: string | null;
-  trade_name: string | null;
-  created_at: string;
-};
 type CustomerDraft = {
   customer_type: CustomerKind;
   name: string;
@@ -114,7 +106,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const pages: Page[] = ["Visão geral", "Clientes", "Ordens de Serviço", "Serviços", "Estoque", "PDV", "NFC-e", "Equipe"];
+const pages: Page[] = ["Visão geral", "Clientes", "Ordens de Serviço", "Serviços", "Estoque", "PDV", "NFC-e", "NF-e", "Equipe"];
 const paymentMethods: Array<{ value: PaymentMethod; label: string }> = [
   { value: "cash", label: "Dinheiro" },
   { value: "pix", label: "Pix" },
@@ -223,6 +215,12 @@ function App() {
   const [saleDocumentKind, setSaleDocumentKind] = useState<CustomerKind>("individual");
   const [saleDocument, setSaleDocument] = useState("");
   const [customerToUpdate, setCustomerToUpdate] = useState<CustomerReference | null>(null);
+  const [customerDetails, setCustomerDetails] = useState<Customer | null>(null);
+  const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+  const [customerToDelete, setCustomerToDelete] = useState<Customer | null>(null);
+  const [customerInactive, setCustomerInactive] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [deletingCustomer, setDeletingCustomer] = useState(false);
   const [payments, setPayments] = useState<PaymentDraft[]>([
     { method: "cash", amount: "", installments: "1", first_due_date: "" },
   ]);
@@ -263,7 +261,7 @@ function App() {
     setLoading(true);
     setError("");
     const [customerResult, productResult, serviceResult, teamResult, salesResult, receivablesResult] = await Promise.all([
-      supabase.from("customers").select("id,name,phone,email,customer_type,tax_id,trade_name,created_at").order("created_at", { ascending: false }),
+      supabase.from("customers").select("id,name,phone,email,customer_type,tax_id,trade_name,state_registration,municipal_registration,icms_registration_status,postal_code,street,number,complement,neighborhood,city,state,ibge_code,is_active,created_at").order("created_at", { ascending: false }),
       supabase.from("products").select("id,name,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
       supabase.from("services").select("id,name,price").order("name"),
       supabase.from("profiles").select("id,full_name,role,created_at").order("created_at"),
@@ -297,6 +295,10 @@ function App() {
     }
     if (!isValidCnpj(cnpj)) {
       setCnpjLookup({ status: "error", message: "Confira o CNPJ: os dígitos verificadores não são válidos." });
+      return;
+    }
+    if (editingCustomer?.customer_type === "company" && normalizeTaxId(editingCustomer.tax_id ?? "", "company") === cnpj) {
+      setCnpjLookup({ status: "idle", message: "" });
       return;
     }
 
@@ -367,7 +369,7 @@ function App() {
       window.clearTimeout(requestTimeoutId);
       controller.abort();
     };
-  }, [customerDraft.customer_type, customerDraft.tax_id, modal]);
+  }, [customerDraft.customer_type, customerDraft.tax_id, modal, editingCustomer]);
 
   const filteredCustomers = useMemo(() => {
     const value = query.trim().toLocaleLowerCase("pt-BR");
@@ -513,6 +515,10 @@ function App() {
       return;
     }
     const selectedCustomer = customers.find((customer) => customer.id === saleCustomerId);
+    if (selectedCustomer && !selectedCustomer.is_active) {
+      setSaleError("Cliente inativo. Reative o cadastro antes de registrar a venda.");
+      return;
+    }
     if (saleCustomerId && (!selectedCustomer || !hasValidCustomerDocument(selectedCustomer))) {
       setSaleError("Atualize o CPF ou CNPJ do cliente antes de registrar a venda.");
       if (selectedCustomer) setCustomerToUpdate(selectedCustomer);
@@ -616,12 +622,66 @@ function App() {
 
   function openModal(type: "customer" | "product" | "service") {
     if (type === "customer") {
+      setEditingCustomer(null);
+      setCustomerInactive(false);
       setCustomerDraft(emptyCustomerDraft());
       setCnpjLookup({ status: "idle", message: "" });
       manualCustomerFields.current.clear();
       autoFilledCustomerFields.current.clear();
     }
     setModal(type);
+  }
+
+  function editCustomer(customer: Customer) {
+    const draft: CustomerDraft = {
+      customer_type: customer.customer_type,
+      name: customer.name,
+      phone: customer.phone,
+      tax_id: customer.tax_id ?? "",
+      trade_name: customer.trade_name ?? "",
+      state_registration: customer.state_registration ?? "",
+      municipal_registration: customer.municipal_registration ?? "",
+      icms_registration_status: customer.icms_registration_status ?? "",
+      email: customer.email ?? "",
+      postal_code: customer.postal_code ?? "",
+      street: customer.street ?? "",
+      number: customer.number ?? "",
+      complement: customer.complement ?? "",
+      neighborhood: customer.neighborhood ?? "",
+      city: customer.city ?? "",
+      state: customer.state ?? "",
+      ibge_code: customer.ibge_code ?? "",
+    };
+    manualCustomerFields.current = new Set((Object.keys(draft) as Array<keyof CustomerDraft>)
+      .filter((field): field is CustomerDraftField => field !== "customer_type" && Boolean(draft[field])));
+    autoFilledCustomerFields.current.clear();
+    setCnpjLookup({ status: "idle", message: "" });
+    setCustomerDraft(draft);
+    setCustomerInactive(!customer.is_active);
+    setEditingCustomer(customer);
+    setCustomerDetails(null);
+    setError("");
+    setModal("customer");
+  }
+
+  async function deleteCustomer() {
+    if (!supabase || !customerToDelete || deletingCustomer) return;
+    setDeletingCustomer(true);
+    setDeleteError("");
+    const { data, error: deleteIssue } = await supabase.from("customers").delete()
+      .eq("id", customerToDelete.id).select("id").maybeSingle();
+    if (deleteIssue) {
+      setDeleteError(deleteIssue.code === "23503"
+        ? "Este cliente possui vendas, ordens de serviço, rascunhos de NF-e ou contas vinculadas e não pode ser excluído. Você pode inativá-lo."
+        : `Não foi possível excluir o cliente: ${deleteIssue.message}`);
+    } else if (!data) {
+      setDeleteError("O cliente não foi excluído. Atualize a lista e confira suas permissões.");
+    } else {
+      if (saleCustomerId === customerToDelete.id) setSaleCustomerId("");
+      setCustomerToDelete(null);
+      await loadData();
+    }
+    setDeletingCustomer(false);
   }
 
   function updateCustomerField(field: CustomerDraftField, value: string) {
@@ -722,8 +782,7 @@ function App() {
       }
     }
     setSaving(true);
-    const result = modal === "customer"
-      ? await supabase.from("customers").insert({
+    const customerValues = {
           name: String(values.get("name") ?? "").trim(),
           phone: String(values.get("phone") ?? "").trim(),
           email: optionalValue("email"),
@@ -741,7 +800,12 @@ function App() {
           city: optionalValue("city"),
           state: optionalValue("state")?.toUpperCase() ?? null,
           ibge_code: optionalValue("ibge_code"),
-        }).select("id").single()
+          is_active: !customerInactive,
+        };
+    const result = modal === "customer"
+      ? editingCustomer
+        ? await supabase.from("customers").update(customerValues).eq("id", editingCustomer.id).select("id").single()
+        : await supabase.from("customers").insert(customerValues).select("id").single()
       : modal === "product"
       ? await supabase.from("products").insert({
           name: String(values.get("name") ?? "").trim(),
@@ -775,9 +839,10 @@ function App() {
     if (result.error) {
       setError(result.error.code === "23505" && modal === "customer" ? "CPF ou CNPJ já cadastrado. Consulte o documento para selecionar o cliente existente." : `Não foi possível salvar: ${result.error.message}`);
     } else {
-      if (modal === "customer" && typeof result.data === "object" && result.data !== null && "id" in result.data && typeof result.data.id === "string") {
+      if (modal === "customer" && !editingCustomer && !customerInactive && (page === "PDV" || page === "NFC-e") && typeof result.data === "object" && result.data !== null && "id" in result.data && typeof result.data.id === "string") {
         setSaleCustomerId(result.data.id);
       }
+      if (modal === "customer" && editingCustomer?.id === saleCustomerId && customerInactive) setSaleCustomerId("");
       setModal(null);
       await loadData();
     }
@@ -840,7 +905,7 @@ function App() {
     );
   }
 
-  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Equipe: "team", PDV: "cart", "NFC-e": "receipt" };
+  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Equipe: "team", PDV: "cart", "NFC-e": "receipt", "NF-e": "receipt" };
   const pageDescription: Record<Page, string> = {
     "Visão geral": "Acompanhe os números e a rotina da sua loja.",
     Clientes: "Organize os contatos e o histórico de quem confia no seu trabalho.",
@@ -850,6 +915,7 @@ function App() {
     Equipe: "Veja quem faz parte da sua operação.",
     PDV: "Registre vendas comuns e acompanhe os recebimentos.",
     "NFC-e": "Registre uma venda fiscal e acompanhe o estado da integração.",
+    "NF-e": "Prepare rascunhos de vendas e devoluções, sem emissão fiscal.",
   };
 
   const salesCheckout = (saleType: "pdv" | "nfce") => (
@@ -938,7 +1004,7 @@ function App() {
                   if (customer && !hasValidCustomerDocument(customer)) setCustomerToUpdate(customer);
                 }}>
                   <option value="">Venda sem cliente identificado</option>
-                  {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
+                  {customers.filter((customer) => customer.is_active).map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
                 </select>
               </label>
               <button type="button" className="button secondary sale-add-customer" onClick={() => openModal("customer")}><Icon name="plus" /> Cadastrar cliente</button>
@@ -1054,6 +1120,7 @@ function App() {
 
           {page === "PDV" && salesCheckout("pdv")}
           {page === "NFC-e" && salesCheckout("nfce")}
+          {page === "NF-e" && <NfeDrafts supabase={supabase} customers={customers} products={products} />}
           {page === "Ordens de Serviço" && supabase && <WorkOrders
             supabase={supabase}
             customers={customers}
@@ -1091,7 +1158,16 @@ function App() {
 
           {page === "Clientes" && <section className="panel data-panel">
             <div className="panel-heading"><div><h2>Todos os clientes <span className="heading-count">{customers.length}</span></h2><p>Pesquise e mantenha os contatos da sua loja atualizados.</p></div><SearchBox value={query} onChange={setQuery} placeholder="Buscar cliente..." /></div>
-            {filteredCustomers.length === 0 ? <EmptyState title={query ? "Nenhum cliente encontrado" : "Sua lista de clientes está vazia"} detail={query ? "Tente buscar por outro nome, e-mail, telefone ou documento." : "Cadastre seu primeiro cliente para começar a organizar seus contatos."} action={!query ? <button className="button secondary" onClick={() => openModal("customer")}><Icon name="plus" /> Cadastrar cliente</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>CLIENTE</th><th>CPF/CNPJ</th><th>TELEFONE</th><th>E-MAIL</th><th>CADASTRADO EM</th></tr></thead><tbody>{filteredCustomers.map((customer) => <tr key={customer.id}><td><div className="person-cell"><span className="person-avatar">{customer.name.charAt(0).toUpperCase()}</span><span><strong>{customer.name}</strong><small className="cell-sub">{customer.customer_type === "company" ? customer.trade_name || "Pessoa jurídica" : "Pessoa física"}</small></span></div></td><td>{customer.tax_id ? formatTaxId(customer.tax_id, customer.customer_type) : "—"}</td><td>{customer.phone}</td><td>{customer.email || "—"}</td><td>{new Intl.DateTimeFormat("pt-BR").format(new Date(customer.created_at))}</td></tr>)}</tbody></table></div>}
+            {filteredCustomers.length === 0 ? <EmptyState title={query ? "Nenhum cliente encontrado" : "Sua lista de clientes está vazia"} detail={query ? "Tente buscar por outro nome, e-mail, telefone ou documento." : "Cadastre seu primeiro cliente para começar a organizar seus contatos."} action={!query ? <button className="button secondary" onClick={() => openModal("customer")}><Icon name="plus" /> Cadastrar cliente</button> : undefined} /> : <div className="table-wrap"><table>
+              <thead><tr><th>CLIENTE</th><th>CPF/CNPJ</th><th>TELEFONE</th><th>E-MAIL</th><th>SITUAÇÃO</th><th>CADASTRADO EM</th><th>AÇÕES</th></tr></thead>
+              <tbody>{filteredCustomers.map((customer) => <tr key={customer.id}>
+                <td><div className="person-cell"><span className="person-avatar">{customer.name.charAt(0).toUpperCase()}</span><span><strong>{customer.name}</strong><small className="cell-sub">{customer.customer_type === "company" ? customer.trade_name || "Pessoa jurídica" : "Pessoa física"}</small></span></div></td>
+                <td>{customer.tax_id ? formatTaxId(customer.tax_id, customer.customer_type) : "—"}</td><td>{customer.phone}</td><td>{customer.email || "—"}</td>
+                <td><span className={`badge ${customer.is_active ? "neutral" : "warning"}`}>{customer.is_active ? "Ativo" : "Inativo"}</span></td>
+                <td>{new Intl.DateTimeFormat("pt-BR").format(new Date(customer.created_at))}</td>
+                <td><div className="customer-actions"><button type="button" className="text-button" onClick={() => setCustomerDetails(customer)}>Mostrar</button><button type="button" className="text-button" onClick={() => editCustomer(customer)}>Editar</button><button type="button" className="text-button customer-delete" onClick={() => { setDeleteError(""); setCustomerToDelete(customer); }}>Excluir</button></div></td>
+              </tr>)}</tbody>
+            </table></div>}
           </section>}
 
           {page === "Serviços" && <section className="panel data-panel">
@@ -1112,7 +1188,7 @@ function App() {
       </main>
 
       {modal && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><form className={`modal-card ${modal === "customer" ? "customer-modal" : modal === "product" ? "product-modal" : ""}`} onSubmit={handleSave}>
-        <div className="modal-heading"><div><span className="eyebrow">CADASTRO</span><h2>{modal === "customer" ? "Novo cliente" : modal === "product" ? "Novo produto" : "Novo serviço"}</h2></div><button type="button" className="icon-button" aria-label="Fechar" onClick={() => setModal(null)}><Icon name="close" /></button></div>
+        <div className="modal-heading"><div><span className="eyebrow">CADASTRO</span><h2>{modal === "customer" ? editingCustomer ? "Editar cliente" : "Novo cliente" : modal === "product" ? "Novo produto" : "Novo serviço"}</h2></div><button type="button" className="icon-button" aria-label="Fechar" onClick={() => setModal(null)}><Icon name="close" /></button></div>
         {modal === "customer" ? <>
           <input type="hidden" name="customer_type" value={customerDraft.customer_type} />
           <div className="customer-type-switch" role="group" aria-label="Tipo de pessoa">
@@ -1123,7 +1199,7 @@ function App() {
             <div className="form-section-heading"><h3>Identificação fiscal</h3><span>Dados para cadastro e emissão de nota</span></div>
             <div className="customer-grid">
               <label>{customerDraft.customer_type === "company" ? "CNPJ" : "CPF"} <span className="optional">(obrigatório)</span>
-                <CustomerDocumentInput supabase={supabase} name="tax_id" required kind={customerDraft.customer_type} value={customerDraft.tax_id}
+                <CustomerDocumentInput supabase={supabase} name="tax_id" required kind={customerDraft.customer_type} value={customerDraft.tax_id} excludeId={editingCustomer?.id}
                   onChange={(value) => updateCustomerField("tax_id", value)}
                   onFound={(customer) => {
                     setModal(null);
@@ -1178,6 +1254,8 @@ function App() {
               <label>Código IBGE do município <span className="optional">(opcional)</span><input name="ibge_code" value={customerDraft.ibge_code} onChange={(event) => updateCustomerField("ibge_code", event.target.value)} inputMode="numeric" maxLength={7} placeholder="Código do município" /></label>
             </div>
           </section>
+          <label className="customer-inactive"><input type="checkbox" checked={customerInactive} onChange={(event) => setCustomerInactive(event.target.checked)} /> Cliente inativo</label>
+          <p className="field-hint">Clientes inativos não podem ser selecionados em novas vendas ou ordens de serviço.</p>
           <p className="fiscal-note">Revise os dados antes de emitir: exigências fiscais variam conforme a operação, a UF, o município e o emissor de notas.</p>
         </> : modal === "product" ? <>
           <section className="form-section">
@@ -1245,6 +1323,16 @@ function App() {
         {error && <div className="alert error">{error}</div>}
         <div className="modal-actions"><button type="button" className="button secondary" onClick={() => setModal(null)}>Cancelar</button><button className="button primary" disabled={saving || (modal === "customer" && cnpjLookup.status === "loading")}>{saving ? "Salvando…" : cnpjLookup.status === "loading" && modal === "customer" ? "Consultando CNPJ…" : "Salvar cadastro"}</button></div>
       </form></div>}
+      {customerDetails && <CustomerDetails supabase={supabase} customer={customerDetails}
+        canReadOrders={team.some((member) => member.id === session.user.id && ["admin", "manager", "technician", "sales", "staff", "attendant"].includes(member.role))}
+        paymentStatusName={paymentStatusName} nfceStatusName={nfceStatusName}
+        onClose={() => setCustomerDetails(null)} onEdit={() => editCustomer(customerDetails)} />}
+      {customerToDelete && <div className="modal-backdrop"><section className="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="delete-customer-title">
+        <h2 id="delete-customer-title">Excluir cliente?</h2>
+        <p>Excluir {customerToDelete.name}? Clientes com vendas, ordens de serviço, rascunhos de NF-e ou contas vinculadas não podem ser excluídos; você pode inativá-los.</p>
+        {deleteError && <div className="alert error" role="alert">{deleteError}</div>}
+        <div className="modal-actions"><button type="button" className="button secondary" disabled={deletingCustomer} onClick={() => setCustomerToDelete(null)}>Cancelar</button><button type="button" className="button primary" disabled={deletingCustomer} onClick={() => void deleteCustomer()}>{deletingCustomer ? "Excluindo…" : "Excluir cliente"}</button></div>
+      </section></div>}
       {customerToUpdate && <CustomerDocumentUpdate supabase={supabase} customer={customerToUpdate} onClose={() => setCustomerToUpdate(null)}
         onUpdated={(updated) => {
           setCustomers((current) => current.map((customer) => customer.id === updated.id ? { ...customer, ...updated } : customer));
