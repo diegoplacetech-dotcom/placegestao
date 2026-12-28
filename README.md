@@ -12,10 +12,12 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 
 ## Preparar o Supabase
 
-1. No SQL Editor do seu projeto, execute todas as migrations em `supabase/migrations` em ordem cronológica, incluindo `20261225143000_create_work_orders.sql`, `20261225150000_add_sales_pdv_nfce.sql`, `20261225160000_extend_work_order_intake.sql` e `20261225163000_fix_work_order_crypto_search_path.sql`.
+1. No SQL Editor do seu projeto, execute todas as migrations em `supabase/migrations` em ordem cronológica, incluindo `20261228120000_require_customer_tax_id.sql`. Antes desta última, verifique e resolva eventuais CPFs/CNPJs duplicados: a migration será recusada se houver duplicidades.
 2. Em **Authentication → Users**, crie os usuários da equipe. O perfil é criado automaticamente quando o usuário é criado; o acesso ao sistema usa e-mail e senha do Supabase Auth.
 3. Configure a URL local/de produção em **Authentication → URL Configuration** conforme seu ambiente.
 4. As tabelas ficam protegidas por RLS e só usuários autenticados podem consultar os dados. O registro de venda usa uma função transacional que confere e baixa o estoque compartilhado e cria as parcelas a receber.
+
+Novos clientes exigem CPF válido para pessoa física ou CNPJ válido para pessoa jurídica, sem duplicidades. Clientes antigos sem documento válido devem ser atualizados antes de serem usados em novas OS ou vendas. Vendas sem cliente identificado continuam permitidas, exceto nas formas que já exigem cliente.
 
 ## PDV e NFC-e
 

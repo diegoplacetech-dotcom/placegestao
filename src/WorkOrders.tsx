@@ -1,9 +1,11 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SupabaseClient } from "@supabase/supabase-js";
 import QRCode from "qrcode";
+import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from "./CustomerDocument";
+import { CustomerKind, hasValidCustomerDocument, normalizeTaxId } from "./customer-document";
 import "./work-orders.css";
 
-type CustomerOption = { id: string; name: string; phone: string };
+type CustomerOption = CustomerReference;
 type TeamOption = { id: string; full_name: string; role: string };
 type ProductOption = { id: string; name: string; sku: string; stock: number; cost_price: number; sale_price: number };
 type ServiceOption = { id: string; name: string; price: number };
@@ -286,7 +288,10 @@ export function WorkOrders({
   const [showCreate, setShowCreate] = useState(false);
   const [draft, setDraft] = useState<CreateDraft>(newDraft());
   const [customerMode, setCustomerMode] = useState<"existing" | "new">("existing");
-  const [newCustomerDraft, setNewCustomerDraft] = useState({ name: "", phone: "" });
+  const [newCustomerDraft, setNewCustomerDraft] = useState<{ name: string; phone: string; customer_type: CustomerKind; tax_id: string }>({ name: "", phone: "", customer_type: "individual", tax_id: "" });
+  const [customerDocumentKind, setCustomerDocumentKind] = useState<CustomerKind>("individual");
+  const [customerDocument, setCustomerDocument] = useState("");
+  const [customerToUpdate, setCustomerToUpdate] = useState<CustomerReference | null>(null);
   const [saving, setSaving] = useState(false);
   const [createdLink, setCreatedLink] = useState("");
   const [selectedOrder, setSelectedOrder] = useState<WorkOrder | null>(null);
@@ -455,6 +460,16 @@ export function WorkOrders({
       showError("Informe o nome e o telefone do novo cliente.");
       return;
     }
+    if (customerMode === "new" && !hasValidCustomerDocument(newCustomerDraft)) {
+      showError(`Informe um ${newCustomerDraft.customer_type === "company" ? "CNPJ" : "CPF"} válido para o cliente.`);
+      return;
+    }
+    const selectedCustomer = customers.find((customer) => customer.id === draft.customer_id);
+    if (customerMode === "existing" && (!selectedCustomer || !hasValidCustomerDocument(selectedCustomer))) {
+      showError("Atualize o CPF ou CNPJ do cliente antes de abrir a OS.");
+      if (selectedCustomer) setCustomerToUpdate(selectedCustomer);
+      return;
+    }
     setSaving(true);
     setError("");
     setNotice("");
@@ -475,7 +490,7 @@ export function WorkOrders({
     const { data, error: createError } = customerMode === "new"
       ? await supabase.rpc("create_work_order_with_customer", {
           p_order: payload,
-          p_customer: { name: newCustomerDraft.name.trim(), phone: newCustomerDraft.phone.trim() },
+          p_customer: { name: newCustomerDraft.name.trim(), phone: newCustomerDraft.phone.trim(), customer_type: newCustomerDraft.customer_type, tax_id: normalizeTaxId(newCustomerDraft.tax_id, newCustomerDraft.customer_type) },
         })
       : await supabase.rpc("create_work_order", { p_order: payload });
     setSaving(false);
@@ -500,7 +515,7 @@ export function WorkOrders({
     }
     setDraft(newDraft());
     setCustomerMode("existing");
-    setNewCustomerDraft({ name: "", phone: "" });
+    setNewCustomerDraft({ name: "", phone: "", customer_type: "individual", tax_id: "" });
     await refresh();
     await loadOrder(result.id);
     setCreatedLink(link);
@@ -860,6 +875,8 @@ export function WorkOrders({
 
   return (
     <div className="work-orders">
+      {customerToUpdate && <CustomerDocumentUpdate supabase={supabase} customer={customerToUpdate} onClose={() => setCustomerToUpdate(null)}
+        onUpdated={(updated) => { setCustomerToUpdate(null); setDraft((current) => ({ ...current, customer_id: updated.id })); void refreshAppData(); }} />}
       {error && <div className="alert error work-order-alert" role="alert">{error}<button type="button" onClick={() => void refresh()}>Tentar novamente</button></div>}
       {notice && <div className="alert success work-order-alert" role="status">{notice}</div>}
       {createdLink && <div className="work-order-link-box"><strong>Link seguro do cliente</strong>{trackingQr && <img className="work-order-qr" src={trackingQr} alt={`QR Code de acompanhamento da OS ${selectedOrder?.os_number ?? ""}`} />}<input readOnly value={createdLink} aria-label="Link seguro de acompanhamento" /><div className="work-order-link-actions"><button className="button secondary" type="button" onClick={() => void navigator.clipboard.writeText(createdLink).then(() => setNotice("Link copiado."), (issue: unknown) => showError(issue instanceof Error ? issue.message : "Não foi possível copiar o link."))}>Copiar link</button><button className="button secondary" type="button" onClick={() => showPrintDocument("label")}>Imprimir etiqueta QR</button></div></div>}
@@ -1052,7 +1069,7 @@ export function WorkOrders({
                 <div className="work-order-section-divider span-all"><h3>Retorno em garantia</h3><p>Abra uma nova OS vinculada à original para manter o histórico separado.</p></div>
                 <button type="button" className="button secondary" onClick={() => {
                   setCustomerMode("existing");
-                  setNewCustomerDraft({ name: "", phone: "" });
+                  setNewCustomerDraft({ name: "", phone: "", customer_type: "individual", tax_id: "" });
                   setDraft({ ...newDraft(), customer_id: selectedOrder.customer_id, device_type: selectedOrder.device_type, brand: selectedOrder.brand, model: selectedOrder.model, color: selectedOrder.color, imei: selectedOrder.imei ?? "", serial_number: selectedOrder.serial_number ?? "", return_of_order_id: selectedOrder.id, reported_issue: `Retorno relacionado à OS #${selectedOrder.os_number}: ` });
                   setSelectedOrder(null);
                   setShowCreate(true);
@@ -1094,8 +1111,21 @@ export function WorkOrders({
                   <button type="button" className={customerMode === "new" ? "active" : ""} aria-pressed={customerMode === "new"} onClick={() => setCustomerMode("new")}>Cadastrar cliente agora</button>
                 </div>
                 {customerMode === "existing"
-                  ? <label>Cliente<select required value={draft.customer_id} onChange={(event) => setDraft({ ...draft, customer_id: event.target.value })}><option value="">Selecione um cliente cadastrado</option>{customers.map((customer) => <option value={customer.id} key={customer.id}>{customer.name} · {customer.phone}</option>)}</select></label>
+                  ? <div className="work-order-new-customer">
+                    <label>Tipo de documento<select value={customerDocumentKind} onChange={(event) => { setCustomerDocumentKind(event.target.value as CustomerKind); setCustomerDocument(""); }}><option value="individual">CPF</option><option value="company">CNPJ</option></select></label>
+                    <label>Buscar por documento<CustomerDocumentInput supabase={supabase} kind={customerDocumentKind} value={customerDocument} onChange={setCustomerDocument}
+                      onFound={(customer) => { setDraft((current) => ({ ...current, customer_id: customer.id })); void refreshAppData(); }} /></label>
+                    <label>Cliente<select required value={draft.customer_id} onChange={(event) => {
+                      const customer = customers.find((item) => item.id === event.target.value);
+                      setDraft({ ...draft, customer_id: event.target.value });
+                      if (customer && !hasValidCustomerDocument(customer)) setCustomerToUpdate(customer);
+                    }}><option value="">Selecione um cliente cadastrado</option>{customers.map((customer) => <option value={customer.id} key={customer.id}>{customer.name} · {customer.phone}</option>)}</select></label>
+                  </div>
                   : <div className="work-order-new-customer">
+                    <label>Tipo de pessoa<select value={newCustomerDraft.customer_type} onChange={(event) => setNewCustomerDraft({ ...newCustomerDraft, customer_type: event.target.value as CustomerKind, tax_id: "" })}><option value="individual">Pessoa física</option><option value="company">Pessoa jurídica</option></select></label>
+                    <label>{newCustomerDraft.customer_type === "company" ? "CNPJ" : "CPF"}<CustomerDocumentInput supabase={supabase} required kind={newCustomerDraft.customer_type} value={newCustomerDraft.tax_id}
+                      onChange={(value) => setNewCustomerDraft({ ...newCustomerDraft, tax_id: value })}
+                      onFound={(customer) => { setCustomerMode("existing"); setDraft((current) => ({ ...current, customer_id: customer.id })); void refreshAppData(); }} /></label>
                     <label>Nome do cliente<input required maxLength={120} autoComplete="name" value={newCustomerDraft.name} onChange={(event) => setNewCustomerDraft({ ...newCustomerDraft, name: event.target.value })} /></label>
                     <label>Telefone / WhatsApp<input required type="tel" maxLength={30} autoComplete="tel" value={newCustomerDraft.phone} onChange={(event) => setNewCustomerDraft({ ...newCustomerDraft, phone: event.target.value })} /></label>
                     <p className="field-hint">O cliente e a OS serão salvos juntos. Se a abertura da OS falhar, o cadastro do cliente também será desfeito.</p>

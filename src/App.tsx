@@ -1,6 +1,8 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
 import { PublicWorkOrderTracking, WorkOrders } from "./WorkOrders";
+import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from "./CustomerDocument";
+import { CustomerKind, documentDigits, formatTaxId, hasValidCustomerDocument, isValidCnpj, isValidCpf, normalizeTaxId } from "./customer-document";
 
 declare global {
   interface ImportMetaEnv {
@@ -13,7 +15,6 @@ declare global {
 }
 
 type Page = "Visão geral" | "Clientes" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Equipe" | "PDV" | "NFC-e";
-type CustomerKind = "individual" | "company";
 type PaymentMethod = "cash" | "pix" | "debit_card" | "credit_card" | "boleto" | "store_credit";
 type CustomerDraftField = Exclude<keyof CustomerDraft, "customer_type">;
 type Customer = {
@@ -145,61 +146,6 @@ function emptyCustomerDraft(): CustomerDraft {
   };
 }
 
-function documentDigits(value: string) {
-  return value.replace(/\D/g, "");
-}
-
-function formatTaxId(value: string, customerType: CustomerKind) {
-  const maxLength = customerType === "company" ? 14 : 11;
-  const normalized = (customerType === "company"
-    ? value.toUpperCase().replace(/[^A-Z0-9]/g, "")
-    : documentDigits(value)
-  ).slice(0, maxLength);
-  if (customerType === "company") {
-    return normalized
-      .replace(/^([A-Z0-9]{2})([A-Z0-9])/, "$1.$2")
-      .replace(/^([A-Z0-9]{2})\.([A-Z0-9]{3})([A-Z0-9])/, "$1.$2.$3")
-      .replace(/\.([A-Z0-9]{3})([A-Z0-9])/, ".$1/$2")
-      .replace(/([A-Z0-9]{4})([A-Z0-9]{1,2})$/, "$1-$2");
-  }
-  return normalized
-    .replace(/^(\d{3})(\d)/, "$1.$2")
-    .replace(/^(\d{3})\.(\d{3})(\d)/, "$1.$2.$3")
-    .replace(/(\d{3})(\d{1,2})$/, "$1-$2");
-}
-
-function normalizeTaxId(value: string, customerType: CustomerKind) {
-  return customerType === "company"
-    ? value.toUpperCase().replace(/[^A-Z0-9]/g, "")
-    : documentDigits(value);
-}
-
-function isValidCpf(value: string) {
-  const cpf = documentDigits(value);
-  if (!/^\d{11}$/.test(cpf) || /^(\d)\1{10}$/.test(cpf)) return false;
-  const calculateDigit = (source: string, factor: number) => {
-    const sum = [...source].reduce((total, digit, index) => total + Number(digit) * (factor - index), 0);
-    const remainder = (sum * 10) % 11;
-    return remainder === 10 ? 0 : remainder;
-  };
-  return calculateDigit(cpf.slice(0, 9), 10) === Number(cpf[9])
-    && calculateDigit(cpf.slice(0, 10), 11) === Number(cpf[10]);
-}
-
-function isValidCnpj(value: string) {
-  const cnpj = value.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (!/^[A-Z0-9]{12}\d{2}$/.test(cnpj) || /^(\d)\1{13}$/.test(cnpj)) return false;
-  const characterValues = [...cnpj].map((character) => character.charCodeAt(0) - 48);
-  const calculateDigit = (source: number[], weights: number[]) => {
-    const sum = source.reduce((total, digit, index) => total + digit * weights[index], 0);
-    const remainder = sum % 11;
-    return remainder < 2 ? 0 : 11 - remainder;
-  };
-  const firstDigit = calculateDigit(characterValues.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
-  const secondDigit = calculateDigit([...characterValues.slice(0, 12), firstDigit], [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
-  return firstDigit === characterValues[12] && secondDigit === characterValues[13];
-}
-
 function formatPostalCode(value: string) {
   const digits = documentDigits(value).slice(0, 8);
   return digits.length > 5 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits;
@@ -274,6 +220,9 @@ function App() {
   const [productSearch, setProductSearch] = useState("");
   const productSearchRef = useRef<HTMLInputElement>(null);
   const [saleCustomerId, setSaleCustomerId] = useState("");
+  const [saleDocumentKind, setSaleDocumentKind] = useState<CustomerKind>("individual");
+  const [saleDocument, setSaleDocument] = useState("");
+  const [customerToUpdate, setCustomerToUpdate] = useState<CustomerReference | null>(null);
   const [payments, setPayments] = useState<PaymentDraft[]>([
     { method: "cash", amount: "", installments: "1", first_due_date: "" },
   ]);
@@ -563,6 +512,12 @@ function App() {
       setSaleError("Adicione ao menos um produto à venda.");
       return;
     }
+    const selectedCustomer = customers.find((customer) => customer.id === saleCustomerId);
+    if (saleCustomerId && (!selectedCustomer || !hasValidCustomerDocument(selectedCustomer))) {
+      setSaleError("Atualize o CPF ou CNPJ do cliente antes de registrar a venda.");
+      if (selectedCustomer) setCustomerToUpdate(selectedCustomer);
+      return;
+    }
     if (payments.some((_payment, index) => !Number.isFinite(paymentAmountAt(index)) || paymentAmountAt(index) <= 0)) {
       setSaleError("Informe um valor válido e maior que zero para cada forma de pagamento.");
       return;
@@ -741,8 +696,8 @@ function App() {
       setError("Informe um CNPJ válido para cadastrar a pessoa jurídica.");
       return;
     }
-    if (modal === "customer" && customerType === "individual" && taxId && !isValidCpf(taxId)) {
-      setError("Confira o CPF informado.");
+    if (modal === "customer" && customerType === "individual" && !isValidCpf(taxId)) {
+      setError("Informe um CPF válido para cadastrar a pessoa física.");
       return;
     }
 
@@ -818,7 +773,7 @@ function App() {
           price: Number(values.get("price")),
         });
     if (result.error) {
-      setError(`Não foi possível salvar: ${result.error.message}`);
+      setError(result.error.code === "23505" && modal === "customer" ? "CPF ou CNPJ já cadastrado. Consulte o documento para selecionar o cliente existente." : `Não foi possível salvar: ${result.error.message}`);
     } else {
       if (modal === "customer" && typeof result.data === "object" && result.data !== null && "id" in result.data && typeof result.data.id === "string") {
         setSaleCustomerId(result.data.id);
@@ -969,8 +924,19 @@ function App() {
           <div className="panel-heading"><div><h2>Pagamento</h2><p>É possível dividir o total entre diferentes formas.</p></div></div>
           <div className="sales-payment-form">
             <div className="sale-customer-control">
+              <label>Buscar cliente por documento
+                <select aria-label="Tipo de documento para buscar cliente" value={saleDocumentKind} onChange={(event) => { setSaleDocumentKind(event.target.value as CustomerKind); setSaleDocument(""); }}>
+                  <option value="individual">CPF</option><option value="company">CNPJ</option>
+                </select>
+                <CustomerDocumentInput supabase={supabase} kind={saleDocumentKind} value={saleDocument} onChange={setSaleDocument}
+                  onFound={(customer) => { setSaleCustomerId(customer.id); setSaleError(""); void loadData(); }} />
+              </label>
               <label>Cliente <span className="optional">(obrigatório para boleto e fiado)</span>
-                <select value={saleCustomerId} onChange={(event) => setSaleCustomerId(event.target.value)}>
+                <select value={saleCustomerId} onChange={(event) => {
+                  const customer = customers.find((item) => item.id === event.target.value);
+                  setSaleCustomerId(event.target.value);
+                  if (customer && !hasValidCustomerDocument(customer)) setCustomerToUpdate(customer);
+                }}>
                   <option value="">Venda sem cliente identificado</option>
                   {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}
                 </select>
@@ -1156,17 +1122,15 @@ function App() {
           <section className="form-section">
             <div className="form-section-heading"><h3>Identificação fiscal</h3><span>Dados para cadastro e emissão de nota</span></div>
             <div className="customer-grid">
-              <label>{customerDraft.customer_type === "company" ? "CNPJ" : "CPF"} <span className="optional">{customerDraft.customer_type === "company" ? "(obrigatório)" : "(opcional)"}</span>
-                <input
-                  name="tax_id"
-                  value={customerDraft.tax_id}
-                  onChange={(event) => updateCustomerField("tax_id", event.target.value)}
-                  inputMode={customerDraft.customer_type === "company" ? "text" : "numeric"}
-                  autoComplete="off"
-                  maxLength={customerDraft.customer_type === "company" ? 18 : 14}
-                  required={customerDraft.customer_type === "company"}
-                  placeholder={customerDraft.customer_type === "company" ? "00.000.000/0000-00" : "000.000.000-00"}
-                />
+              <label>{customerDraft.customer_type === "company" ? "CNPJ" : "CPF"} <span className="optional">(obrigatório)</span>
+                <CustomerDocumentInput supabase={supabase} name="tax_id" required kind={customerDraft.customer_type} value={customerDraft.tax_id}
+                  onChange={(value) => updateCustomerField("tax_id", value)}
+                  onFound={(customer) => {
+                    setModal(null);
+                    if (page === "PDV" || page === "NFC-e") setSaleCustomerId(customer.id);
+                    else { setPage("Clientes"); setQuery(customer.name); }
+                    void loadData();
+                  }} />
                 {customerDraft.customer_type === "company" && <span className="field-hint">Ao informar o CNPJ, consultamos dados públicos na BrasilAPI para preencher os campos.</span>}
                 {customerDraft.customer_type === "company" && cnpjLookup.message && <span className={`lookup-message ${cnpjLookup.status}`} role="status" aria-live="polite">{cnpjLookup.message}</span>}
               </label>
@@ -1281,6 +1245,14 @@ function App() {
         {error && <div className="alert error">{error}</div>}
         <div className="modal-actions"><button type="button" className="button secondary" onClick={() => setModal(null)}>Cancelar</button><button className="button primary" disabled={saving || (modal === "customer" && cnpjLookup.status === "loading")}>{saving ? "Salvando…" : cnpjLookup.status === "loading" && modal === "customer" ? "Consultando CNPJ…" : "Salvar cadastro"}</button></div>
       </form></div>}
+      {customerToUpdate && <CustomerDocumentUpdate supabase={supabase} customer={customerToUpdate} onClose={() => setCustomerToUpdate(null)}
+        onUpdated={(updated) => {
+          setCustomers((current) => current.map((customer) => customer.id === updated.id ? { ...customer, ...updated } : customer));
+          setSaleCustomerId(updated.id);
+          setCustomerToUpdate(null);
+          setSaleError("");
+          void loadData();
+        }} />}
     </div>
   );
 }
