@@ -12,7 +12,7 @@ svg{width:20px;height:20px;flex:none}
 .brand-light{font-weight:500;color:#71778a}
 .sidebar-label,.eyebrow{font-size:10px;font-weight:700;letter-spacing:1.15px;color:#969bad}
 .sidebar-label{padding:0 12px 12px}
-.nav-list{display:grid;gap:5px}
+.nav-list{display:grid;gap:5px;overflow-y:auto;min-height:0;flex:0 1 auto}
 .nav-item{height:44px;width:100%;display:flex;align-items:center;gap:12px;border:0;border-radius:8px;background:transparent;color:#72788b;padding:0 12px;text-align:left;font-weight:500;transition:.15s}
 .nav-item svg{width:19px;height:19px}
 .nav-item:hover{background:#f7f7ff;color:#4f51ce}
@@ -70,6 +70,8 @@ svg{width:20px;height:20px;flex:none}
 .purchase-fields{border:0;margin:0;padding:0;min-width:0}
 .purchase-item{border:1px solid #eceef3;border-radius:8px;margin:12px 0;padding:14px}
 .purchase-review{display:flex;align-items:center;gap:8px;margin-top:16px}
+.modal-card label.supplier-active{display:flex;align-items:center;gap:8px}
+.modal-card .supplier-active input{width:auto;height:auto}
 .purchase-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .purchase-file{cursor:pointer;position:relative;overflow:hidden}
 .purchase-file input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}

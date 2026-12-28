@@ -5,6 +5,7 @@ import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from
 import { Customer, CustomerDetails } from "./CustomerDetails";
 import { NfeDrafts } from "./NfeDrafts";
 import { Purchases } from "./Purchases";
+import { Suppliers } from "./Suppliers";
 import { CustomerKind, documentDigits, formatTaxId, hasValidCustomerDocument, isValidCnpj, isValidCpf, normalizeTaxId } from "./customer-document";
 
 declare global {
@@ -17,7 +18,7 @@ declare global {
   }
 }
 
-type Page = "Visão geral" | "Clientes" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Compras" | "Equipe" | "PDV" | "NFC-e" | "NF-e";
+type Page = "Visão geral" | "Clientes" | "Fornecedores" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Compras" | "Equipe" | "PDV" | "NFC-e" | "NF-e";
 type PaymentMethod = "cash" | "pix" | "debit_card" | "credit_card" | "boleto" | "store_credit";
 type CustomerDraftField = Exclude<keyof CustomerDraft, "customer_type">;
 type CustomerDraft = {
@@ -107,7 +108,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const pages: Page[] = ["Visão geral", "Clientes", "Ordens de Serviço", "Serviços", "Estoque", "Compras", "PDV", "NFC-e", "NF-e", "Equipe"];
+const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Ordens de Serviço", "Serviços", "Estoque", "Compras", "PDV", "NFC-e", "NF-e", "Equipe"];
 const paymentMethods: Array<{ value: PaymentMethod; label: string }> = [
   { value: "cash", label: "Dinheiro" },
   { value: "pix", label: "Pix" },
@@ -906,10 +907,11 @@ function App() {
     );
   }
 
-  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Compras: "cart", Equipe: "team", PDV: "cart", "NFC-e": "receipt", "NF-e": "receipt" };
+  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Fornecedores: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Compras: "cart", Equipe: "team", PDV: "cart", "NFC-e": "receipt", "NF-e": "receipt" };
   const pageDescription: Record<Page, string> = {
     "Visão geral": "Acompanhe os números e a rotina da sua loja.",
     Clientes: "Organize os contatos e o histórico de quem confia no seu trabalho.",
+    Fornecedores: "Cadastre e gerencie os fornecedores das suas compras.",
     "Ordens de Serviço": "Organize o balcão, a bancada técnica, os prazos e as retiradas.",
     Serviços: "Cadastre os serviços oferecidos e seus valores.",
     Estoque: "Tenha seus produtos e peças sempre sob controle.",
@@ -1090,7 +1092,7 @@ function App() {
         <div className="sidebar-label">MENU PRINCIPAL</div>
         <nav className="nav-list" aria-label="Menu principal">
           {pages.map((item) => (
-            <button key={item} className={`nav-item ${page === item ? "active" : ""}`} onClick={() => { setPage(item); setQuery(""); }}>
+            <button key={item} className={`nav-item ${page === item ? "active" : ""}`} aria-label={item} title={item} onClick={() => { setPage(item); setQuery(""); }}>
               <Icon name={pageIcon[item]} /><span>{item}</span>
               {item === "Estoque" && lowStock.length > 0 && <span className="nav-count">{lowStock.length}</span>}
             </button>
@@ -1123,6 +1125,7 @@ function App() {
           {page === "PDV" && salesCheckout("pdv")}
           {page === "NFC-e" && salesCheckout("nfce")}
           {page === "NF-e" && <NfeDrafts supabase={supabase} customers={customers} products={products} />}
+          {page === "Fornecedores" && <Suppliers supabase={supabase} />}
           {page === "Compras" && <Purchases supabase={supabase} refreshAppData={loadData} />}
           {page === "Ordens de Serviço" && supabase && <WorkOrders
             supabase={supabase}

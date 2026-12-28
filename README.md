@@ -12,7 +12,7 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 
 ## Preparar o Supabase
 
-1. Aplique as migrations pendentes em `supabase/migrations` em ordem cronológica, incluindo `20261228150000_purchase_receipts.sql`. Antes da migration de documentos, verifique e resolva eventuais CPFs/CNPJs duplicados: ela será recusada se houver duplicidades. Se migrations foram executadas manualmente pelo SQL Editor, confira e sincronize o histórico do Supabase antes de usar a CLI; não execute novamente migrations já aplicadas.
+1. Aplique as migrations pendentes em `supabase/migrations` em ordem cronológica, incluindo `20261228150000_purchase_receipts.sql` e `20261228160000_suppliers.sql`. Antes da migration de documentos, verifique e resolva eventuais CPFs/CNPJs duplicados: ela será recusada se houver duplicidades. Se migrations foram executadas manualmente pelo SQL Editor, confira e sincronize o histórico do Supabase antes de usar a CLI; não execute novamente migrations já aplicadas.
 2. Em **Authentication → Users**, crie os usuários da equipe. O perfil é criado automaticamente quando o usuário é criado; o acesso ao sistema usa e-mail e senha do Supabase Auth.
 3. Configure a URL local/de produção em **Authentication → URL Configuration** conforme seu ambiente.
 4. As tabelas ficam protegidas por RLS e só usuários autenticados podem consultar os dados. O registro de venda usa uma função transacional que confere e baixa o estoque compartilhado e cria as parcelas a receber.
@@ -23,7 +23,11 @@ Na página **Clientes**, é possível consultar os dados e o histórico de venda
 
 ## Compras — entrada no estoque
 
-O módulo permite entrada avulsa ou importação manual de XML completo de NF-e modelo 55. Informe fornecedor com CPF/CNPJ válido, número e série da nota; revise cada associação sugerida pelo GTIN ou SKU, ou cadastre um novo produto durante a conferência. Para unidades diferentes, informe o fator de conversão; o resultado precisa ser inteiro porque o estoque atual trabalha com unidades inteiras.
+Em **Fornecedores**, cadastre pessoas físicas ou jurídicas com CPF/CNPJ válido e único, consulte e edite dados de contato e endereço, ou inative o cadastro. Fornecedores com compras não podem ser excluídos. A migration cria cadastros a partir dos fornecedores das entradas já existentes, preservando o nome e documento originais de cada nota.
+
+O módulo permite entrada avulsa ou importação manual de XML completo de NF-e modelo 55. Na entrada avulsa, selecione um fornecedor ativo previamente cadastrado. No XML, o fornecedor é localizado pelo CPF/CNPJ; se ainda não existir, nome e documento são cadastrados automaticamente na mesma transação da confirmação, e os demais dados podem ser completados em Fornecedores. O cadastro existente não é sobrescrito pelo XML e fornecedores inativos precisam ser reativados. A leitura do XML não comprova a identidade do emitente: confira os dados antes de confirmar.
+
+Informe número e série da nota; revise cada associação sugerida pelo GTIN ou SKU, ou cadastre um novo produto durante a conferência. Para unidades diferentes, informe o fator de conversão; o resultado precisa ser inteiro porque o estoque atual trabalha com unidades inteiras.
 
 A confirmação registra os itens e atualiza o estoque em uma transação, impedindo repetição por chave da NF-e ou por fornecedor, número e série. Ela não altera os preços de venda nem os custos já cadastrados. A leitura do XML não verifica sua assinatura nem sua autorização na SEFAZ: confirme a autenticidade pelos canais oficiais antes de lançar.
 

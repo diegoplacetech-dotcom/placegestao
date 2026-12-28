@@ -3,6 +3,7 @@ import { SupabaseClient } from "@supabase/supabase-js";
 import { isValidCnpj, isValidCpf } from "./customer-document";
 import { fetchAll } from "./customer-history";
 import { parsePurchaseXml, PurchaseForm, PurchaseItem, PurchaseProduct, stockQuantity } from "./purchase";
+import { loadSuppliers, Supplier } from "./Suppliers";
 
 type Receipt = {
   id: string;
@@ -42,6 +43,7 @@ export function Purchases({ supabase, refreshAppData }: {
 }) {
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [products, setProducts] = useState<PurchaseProduct[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [form, setForm] = useState<PurchaseForm | null>(null);
@@ -56,19 +58,21 @@ export function Purchases({ supabase, refreshAppData }: {
   const loadReceipts = useCallback(async () => {
     setLoading(true);
     try {
-      const [rows, catalog] = await Promise.all([
+      const [rows, catalog, supplierRows] = await Promise.all([
         fetchAll<Receipt>((start, end) => supabase.from("purchase_receipts")
           .select("id,supplier_name,invoice_number,invoice_series,source,created_at")
           .order("created_at", { ascending: false }).order("id").range(start, end)),
         fetchAll<PurchaseProduct>((start, end) => supabase.from("products")
           .select("id,name,sku,barcode,unit,stock").order("name").order("id").range(start, end)),
+        loadSuppliers(supabase),
       ]);
       setReceipts(rows);
       setProducts(catalog);
+      setSuppliers(supplierRows);
       setLoaded(true);
     } catch (issue) {
       setLoaded(false);
-      setError(`Não foi possível carregar as compras e o catálogo: ${issue instanceof Error ? issue.message : "Erro desconhecido."}`);
+      setError(`Não foi possível carregar as compras, fornecedores e catálogo: ${issue instanceof Error ? issue.message : "Erro desconhecido."}`);
     } finally {
       setLoading(false);
     }
@@ -123,6 +127,9 @@ export function Purchases({ supabase, refreshAppData }: {
       || (current.source === "xml" && !current.access_key)) {
       throw new Error("Confira fornecedor, CPF/CNPJ, número, série e chave da nota.");
     }
+    const supplier = suppliers.find((entry) => entry.tax_id === document);
+    if (supplier && !supplier.is_active) throw new Error("O fornecedor está inativo. Reative o cadastro antes de registrar a compra.");
+    if (current.source === "manual" && !supplier) throw new Error("Selecione um fornecedor cadastrado para a entrada avulsa.");
     if (!current.items.length || current.items.length > 200) throw new Error("Informe entre 1 e 200 itens.");
     const items = current.items.map((item) => {
       if (!item.description.trim() || item.description.trim().length > 120 || item.supplier_code.length > 60
@@ -209,13 +216,22 @@ export function Purchases({ supabase, refreshAppData }: {
       <p className="field-hint">Confira a nota e as sugestões de associação. O estoque só muda após a confirmação.</p>
       <fieldset disabled={saving || Boolean(pendingPayload.current)} className="purchase-fields">
         <div className="customer-grid">
-          <label>Fornecedor<input required maxLength={120} value={form.supplier_name} onChange={(event) => changeForm({ supplier_name: event.target.value })} /></label>
-          <label>CPF/CNPJ do fornecedor<input required maxLength={18} value={form.supplier_document} onChange={(event) => changeForm({ supplier_document: event.target.value })} /></label>
+          {form.source === "manual" ? <label>Fornecedor cadastrado<select required value={form.supplier_document} onChange={(event) => {
+            const supplier = suppliers.find((entry) => entry.tax_id === event.target.value);
+            changeForm({ supplier_name: supplier?.name ?? "", supplier_document: supplier?.tax_id ?? "" });
+          }}><option value="">Selecione um fornecedor</option>{suppliers.filter((supplier) => supplier.is_active).map((supplier) => <option key={supplier.id} value={supplier.tax_id}>{supplier.name} · {supplier.tax_id}</option>)}</select></label>
+            : <label>Fornecedor no XML<input readOnly value={form.supplier_name} /></label>}
+          <label>CPF/CNPJ do fornecedor<input readOnly value={form.supplier_document} /></label>
           <label>Número da nota<input required inputMode="numeric" maxLength={9} value={form.invoice_number} onChange={(event) => changeForm({ invoice_number: event.target.value.replace(/\D/g, "") })} /></label>
           <label>Série<input required inputMode="numeric" maxLength={3} value={form.invoice_series} onChange={(event) => changeForm({ invoice_series: event.target.value.replace(/\D/g, "") })} /></label>
           <label>Data de emissão<input type="date" value={form.issue_date} onChange={(event) => changeForm({ issue_date: event.target.value })} /></label>
           <label>Chave de acesso (opcional na entrada avulsa)<input maxLength={44} value={form.access_key} onChange={(event) => changeForm({ access_key: event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "") })} /></label>
         </div>
+        <p className="field-hint">{form.source === "manual"
+          ? "Para uma entrada avulsa, cadastre ou reative o fornecedor na página Fornecedores antes de selecioná-lo."
+          : suppliers.some((supplier) => supplier.tax_id === form.supplier_document)
+            ? "Fornecedor associado pelo CPF/CNPJ do XML. Confira se o cadastro está ativo."
+            : "Se o CPF/CNPJ for válido, nome e documento serão cadastrados automaticamente ao confirmar a entrada. Complete os demais dados em Fornecedores."}</p>
         <div className="form-section">
           <div className="form-section-heading"><h3>Itens e produtos do estoque</h3></div>
           {form.items.map((item, index) => <div className="purchase-item" key={index}>
