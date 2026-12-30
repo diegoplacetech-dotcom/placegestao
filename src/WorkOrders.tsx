@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from "./CustomerDocument";
 import { CustomerKind, hasValidCustomerDocument, normalizeTaxId } from "./customer-document";
 import { mergeWorkOrderBalances } from "./finance";
+import { imeiCheckError, imeiCheckLabels, imeiCheckNotes, imeiForConsulta, ImeiCheckStatus } from "./imei-check";
 import { IntakeFace, intakeFaces, IntakePhotos, PatternInput } from "./WorkOrderIntake";
 import "./work-orders.css";
 
@@ -292,6 +293,8 @@ export function WorkOrders({
   const [showCreate, setShowCreate] = useState(false);
   const [draft, setDraft] = useState<CreateDraft>(newDraft());
   const [createStep, setCreateStep] = useState(0);
+  const [imeiCheck, setImeiCheck] = useState<ImeiCheckStatus>("");
+  const [imeiAcknowledged, setImeiAcknowledged] = useState(false);
   const [brands, setBrands] = useState<CellPhoneBrand[]>([]);
   const [brandsLoading, setBrandsLoading] = useState(false);
   const [brandsError, setBrandsError] = useState("");
@@ -553,6 +556,11 @@ export function WorkOrders({
   }
 
   function validateDevice() {
+    const imeiError = imeiCheckError(draft.device_type, draft.imei, imeiCheck, imeiAcknowledged);
+    if (imeiError) {
+      showError(imeiError);
+      return false;
+    }
     if (draft.device_unlock_type !== "not_provided" && (!draft.device_unlock_authorized ||
       !deviceSecret || (draft.device_unlock_type === "pattern" && deviceSecret.length < 4))) {
       showError("Informe a senha ou um desenho de pelo menos quatro pontos e confirme a autorização do cliente.");
@@ -576,6 +584,7 @@ export function WorkOrders({
     setNotice("");
     const payload = {
       ...draft,
+      internal_notes: imeiCheckNotes(draft.device_type, draft.imei, imeiCheck, draft.internal_notes),
       due_at: draft.due_at ? new Date(draft.due_at).toISOString() : "",
       accessories: draft.accessories,
       physical_condition: draft.physical_condition,
@@ -636,6 +645,8 @@ export function WorkOrders({
       qrIssue = issue instanceof Error ? issue.message : "falha inesperada";
     }
     setDraft(newDraft());
+    setImeiCheck("");
+    setImeiAcknowledged(false);
     setDeviceSecret("");
     setIntakePhotos({});
     setCreateStep(0);
@@ -1210,7 +1221,7 @@ export function WorkOrders({
                   setCustomerMode("existing");
                   setNewCustomerDraft({ name: "", phone: "", customer_type: "individual", tax_id: "" });
                   setDraft({ ...newDraft(), customer_id: selectedOrder.customer_id, device_type: selectedOrder.device_type, brand: selectedOrder.brand, model: selectedOrder.model, color: selectedOrder.color, imei: selectedOrder.imei ?? "", serial_number: selectedOrder.serial_number ?? "", return_of_order_id: selectedOrder.id, reported_issue: `Retorno relacionado à OS #${selectedOrder.os_number}: ` });
-                  setCreateStep(0); setIntakePhotos({}); setDeviceSecret("");
+                  setCreateStep(0); setIntakePhotos({}); setDeviceSecret(""); setImeiCheck(""); setImeiAcknowledged(false);
                   setSelectedOrder(null);
                   setShowCreate(true);
                 }}>Abrir OS de retorno</button>
@@ -1242,7 +1253,7 @@ export function WorkOrders({
         </section>
       ) : showCreate ? (
         <section className="panel work-order-create">
-          <div className="panel-heading"><div><h2>Nova ordem de serviço</h2><p>Preencha os dados em três etapas.</p></div><button className="button secondary" type="button" disabled={saving || brandSaving} onClick={() => { setShowCreate(false); setDeviceSecret(""); setIntakePhotos({}); setCreateStep(0); setShowBrandForm(false); setNewBrand(""); }}>Cancelar</button></div>
+          <div className="panel-heading"><div><h2>Nova ordem de serviço</h2><p>Preencha os dados em três etapas.</p></div><button className="button secondary" type="button" disabled={saving || brandSaving} onClick={() => { setShowCreate(false); setDeviceSecret(""); setIntakePhotos({}); setCreateStep(0); setShowBrandForm(false); setNewBrand(""); setImeiCheck(""); setImeiAcknowledged(false); }}>Cancelar</button></div>
           <form onSubmit={(event) => void createOrder(event)}>
             <ol className="work-order-steps" aria-label="Etapas do cadastro">{["Cliente", "Aparelho e fotos", "Defeitos"].map((label, index) => <li key={label} aria-current={createStep === index ? "step" : undefined} className={createStep === index ? "active" : ""}><span>{index + 1}</span>{label}</li>)}</ol>
             <div className="work-order-form-grid">
@@ -1273,7 +1284,7 @@ export function WorkOrders({
                   </div>}
               </div>}
               {createStep === 1 && <>
-              <label>Tipo de equipamento<select value={draft.device_type} disabled={brandSaving} onChange={(event) => setDraft({ ...draft, device_type: event.target.value })}>{["Celular", "Computador", "Notebook", "Tablet", "Outro"].map((item) => <option key={item}>{item}</option>)}</select></label>
+              <label>Tipo de equipamento<select value={draft.device_type} disabled={brandSaving} onChange={(event) => { setDraft({ ...draft, device_type: event.target.value }); setImeiCheck(""); setImeiAcknowledged(false); }}>{["Celular", "Computador", "Notebook", "Tablet", "Outro"].map((item) => <option key={item}>{item}</option>)}</select></label>
               {draft.device_type === "Celular" ? <div className="work-order-brand-entry">
                 <label>Marca<select value={draft.brand} disabled={brandsLoading || Boolean(brandsError) || brandSaving} onChange={(event) => setDraft({ ...draft, brand: event.target.value })}>
                   <option value="">{brandsLoading ? "Carregando marcas..." : "Selecione uma marca"}</option>
@@ -1289,8 +1300,34 @@ export function WorkOrders({
               </div> : <label>Marca<input value={draft.brand} onChange={(event) => setDraft({ ...draft, brand: event.target.value })} /></label>}
               <label>Modelo<input value={draft.model} onChange={(event) => setDraft({ ...draft, model: event.target.value })} /></label>
               <label>Cor<input value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })} /></label>
-              <label>IMEI<input inputMode="numeric" maxLength={20} value={draft.imei} onChange={(event) => setDraft({ ...draft, imei: event.target.value })} /></label>
+              <label>IMEI<input inputMode="numeric" maxLength={20} value={draft.imei} onChange={(event) => { setDraft({ ...draft, imei: event.target.value }); setImeiCheck(""); setImeiAcknowledged(false); }} /></label>
               <label>Número de série<input value={draft.serial_number} onChange={(event) => setDraft({ ...draft, serial_number: event.target.value })} /></label>
+              {draft.device_type === "Celular" && draft.imei.trim() && <div className="span-all work-order-imei-check">
+                <h3>Consulta manual do IMEI</h3>
+                <p>O site exige reCAPTCHA. Copie os 14 primeiros dígitos, abra o site e faça a consulta. O resultado deve ser informado pela equipe; o sistema não o verifica automaticamente.</p>
+                <div className="work-order-imei-actions">
+                  <button className="button secondary" type="button" disabled={!imeiForConsulta(draft.imei)} onClick={() => {
+                    const imei = imeiForConsulta(draft.imei);
+                    if (!imei) return;
+                    if (!navigator.clipboard) {
+                      showError("Não foi possível copiar o IMEI. Copie os 14 primeiros dígitos manualmente.");
+                      return;
+                    }
+                    void navigator.clipboard.writeText(imei).then(() => setNotice("Os 14 primeiros dígitos do IMEI foram copiados.")).catch(() => showError("Não foi possível copiar o IMEI. Copie os 14 primeiros dígitos manualmente."));
+                  }}>Copiar IMEI</button>
+                  <a className="button secondary" href="https://www.consultaaparelhoimpedido.com.br/public-web/welcome" target="_blank" rel="noopener noreferrer">Abrir site de consulta</a>
+                </div>
+                {!imeiForConsulta(draft.imei) && <p>Para consultar, informe 14 ou 15 dígitos numéricos. Se não for possível, registre a situação abaixo.</p>}
+                <label>Resultado informado pela equipe<select value={imeiCheck} onChange={(event) => { setImeiCheck(event.target.value as ImeiCheckStatus); setImeiAcknowledged(false); }}>
+                  <option value="">Selecione o resultado</option>
+                  {Object.entries(imeiCheckLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select></label>
+                {imeiCheck && imeiCheck !== "clear" && <div className="work-order-imei-warning" role="alert">
+                  <p>{imeiCheck === "blocked" ? "Atenção: foi informado impedimento para este IMEI." : "Atenção: a situação do IMEI não foi confirmada."}</p>
+                  <label className="work-order-check"><input type="checkbox" checked={imeiAcknowledged} onChange={(event) => setImeiAcknowledged(event.target.checked)} />Estou ciente e desejo continuar mesmo assim.</label>
+                </div>}
+                <p>A consulta indica bloqueios informados por perda, roubo, furto ou extravio; não comprova toda a procedência do aparelho.</p>
+              </div>}
               <div className="span-all work-order-access-metadata">
                 <h3>Acesso seguro ao aparelho</h3>
                 <div className="work-order-access-fields">
