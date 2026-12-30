@@ -75,8 +75,9 @@ A página **NF-e** salva rascunhos de venda e devolução de entrada ou saída, 
 ## Ordens de Serviço
 
 - As migrations `20261225143000_create_work_orders.sql` e `20261225160000_extend_work_order_intake.sql` criam as tabelas/funções, o cadastro atômico de cliente com a OS, a classificação das fotos por face, políticas RLS e o bucket privado de fotos. A migration `20261225163000_fix_work_order_crypto_search_path.sql` configura com segurança o caminho das funções de token da OS. Aplique-as no Supabase antes de usar esses fluxos.
-- Na abertura da OS, selecione um cliente existente ou cadastre nome e telefone; o cadastro do cliente e a OS são confirmados juntos. A descrição do defeito é obrigatória.
-- O cadastro guarda apenas o tipo de bloqueio, autorização e status do iCloud; não registre senhas ou padrões. O cliente deve digitá-los/desenhá-los diretamente no aparelho.
+- Aplique também a migration `20261230180000_work_order_device_access.sql` antes de usar o novo cadastro.
+- A abertura tem três etapas: cliente, aparelho (incluindo seis fotos de entrada) e defeitos. As fotos são enviadas antes da abertura; cliente, OS, senha e registros das seis fotos são confirmados juntos. Se um envio falhar, a OS não é criada.
+- Com autorização do cliente, a senha ou padrão do aparelho é guardado em tabela separada com acesso por função restrita a administradores, gerentes e ao técnico responsável. O registro é removido automaticamente na entrega; cópias de segurança do banco seguem a política de retenção do provedor. A senha é recuperável no banco e por administradores do banco; proteja o acesso administrativo e os backups. Não registre a senha do iCloud.
 - Ao criar a OS, a impressão térmica é aberta automaticamente para etiqueta 33 × 21 mm em layout de três colunas, com número da OS e telefone do cliente.
 - Na aba **Peças e serviços**, associe produtos usados e serviços cadastrados; também é possível cadastrar um serviço pelo nome e valor sem sair da OS. A página **Serviços** mantém o catálogo compartilhado.
 - A aba **Fotos e anexos** permite tirar foto pela câmera traseira do celular ou escolher imagens, classificando cada imagem por face do aparelho e etapa. O QR de identificação interna é único e permanece disponível na OS; o QR do link de acompanhamento continua protegido por token.

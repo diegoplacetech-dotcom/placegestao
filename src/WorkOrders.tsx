@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from "./CustomerDocument";
 import { CustomerKind, hasValidCustomerDocument, normalizeTaxId } from "./customer-document";
 import { mergeWorkOrderBalances } from "./finance";
+import { IntakeFace, intakeFaces, IntakePhotos, PatternInput } from "./WorkOrderIntake";
 import "./work-orders.css";
 
 type CustomerOption = CustomerReference;
@@ -182,8 +183,8 @@ const priorityOrder: Record<Priority, number> = { urgent: 0, high: 1, normal: 2,
 const statuses: WorkOrderStatus[] = ["pending", "parts_requested", "repair_started", "no_repair", "completed"];
 const deviceUnlockOptions: Array<[DeviceUnlockType, string]> = [
   ["not_provided", "Não informado"],
-  ["pattern", "Padrão desenhado diretamente no aparelho"],
-  ["alphanumeric", "Senha alfanumérica informada diretamente no aparelho"],
+  ["pattern", "Padrão desenhado"],
+  ["alphanumeric", "Senha numérica ou alfanumérica"],
 ];
 const iCloudStatusOptions: Array<[ICloudStatus, string]> = [
   ["not_applicable", "Não se aplica"],
@@ -289,6 +290,10 @@ export function WorkOrders({
   const [view, setView] = useState<"table" | "kanban">("table");
   const [showCreate, setShowCreate] = useState(false);
   const [draft, setDraft] = useState<CreateDraft>(newDraft());
+  const [createStep, setCreateStep] = useState(0);
+  const [intakePhotos, setIntakePhotos] = useState<Partial<Record<IntakeFace, File>>>({});
+  const [deviceSecret, setDeviceSecret] = useState("");
+  const [revealedAccess, setRevealedAccess] = useState<{ type: "pattern" | "alphanumeric"; secret: string } | null>(null);
   const [customerMode, setCustomerMode] = useState<"existing" | "new">("existing");
   const [newCustomerDraft, setNewCustomerDraft] = useState<{ name: string; phone: string; customer_type: CustomerKind; tax_id: string }>({ name: "", phone: "", customer_type: "individual", tax_id: "" });
   const [customerDocumentKind, setCustomerDocumentKind] = useState<CustomerKind>("individual");
@@ -373,6 +378,7 @@ export function WorkOrders({
 
   const loadOrder = useCallback(async (id: string) => {
     setError("");
+    setRevealedAccess(null);
     setCreatedLink("");
     setTrackingQr("");
     const useFinancialBalances = import.meta.env.VITE_FINANCE_DRAFT === "true"
@@ -469,32 +475,53 @@ export function WorkOrders({
     setNotice("");
   }
 
-  async function createOrder(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function validateCustomer() {
     if (customerMode === "new" && (!newCustomerDraft.name.trim() || !newCustomerDraft.phone.trim())) {
       showError("Informe o nome e o telefone do novo cliente.");
-      return;
+      return false;
     }
     if (customerMode === "new" && !hasValidCustomerDocument(newCustomerDraft)) {
       showError(`Informe um ${newCustomerDraft.customer_type === "company" ? "CNPJ" : "CPF"} válido para o cliente.`);
-      return;
+      return false;
     }
     const selectedCustomer = customers.find((customer) => customer.id === draft.customer_id);
     if (customerMode === "existing" && selectedCustomer && !selectedCustomer.is_active) {
       showError("Cliente inativo. Reative o cadastro antes de abrir a OS.");
-      return;
+      return false;
     }
     if (customerMode === "existing" && (!selectedCustomer || !hasValidCustomerDocument(selectedCustomer))) {
       showError("Atualize o CPF ou CNPJ do cliente antes de abrir a OS.");
       if (selectedCustomer) setCustomerToUpdate(selectedCustomer);
-      return;
+      return false;
     }
+    return true;
+  }
+
+  function validateDevice() {
+    if (draft.device_unlock_type !== "not_provided" && (!draft.device_unlock_authorized ||
+      !deviceSecret || (draft.device_unlock_type === "pattern" && deviceSecret.length < 4))) {
+      showError("Informe a senha ou um desenho de pelo menos quatro pontos e confirme a autorização do cliente.");
+      return false;
+    }
+    const missing = intakeFaces.filter(([face]) => !intakePhotos[face]).map(([, label]) => label);
+    if (missing.length) {
+      showError(`Adicione as fotos obrigatórias: ${missing.join(", ")}.`);
+      return false;
+    }
+    return true;
+  }
+
+  async function createOrder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (createStep !== 2) return;
+    if (!validateCustomer()) { setCreateStep(0); return; }
+    if (!validateDevice()) { setCreateStep(1); return; }
     setSaving(true);
     setError("");
     setNotice("");
     const payload = {
       ...draft,
-      due_at: draft.due_at ? new Date(`${draft.due_at}T17:00:00`).toISOString() : "",
+      due_at: draft.due_at ? new Date(draft.due_at).toISOString() : "",
       accessories: draft.accessories,
       physical_condition: draft.physical_condition,
       customer_authorizations: {
@@ -506,18 +533,39 @@ export function WorkOrders({
         authorized_at: new Date().toISOString(),
       },
     };
-    const { data, error: createError } = customerMode === "new"
-      ? await supabase.rpc("create_work_order_with_customer", {
-          p_order: payload,
-          p_customer: { name: newCustomerDraft.name.trim(), phone: newCustomerDraft.phone.trim(), customer_type: newCustomerDraft.customer_type, tax_id: normalizeTaxId(newCustomerDraft.tax_id, newCustomerDraft.customer_type) },
-        })
-      : await supabase.rpc("create_work_order", { p_order: payload });
-    setSaving(false);
+    const stagedPhotos: Array<{ face: IntakeFace; path: string; file_name: string; content_type: string }> = [];
+    const batch = crypto.randomUUID();
+    for (const [face, label] of intakeFaces) {
+      const file = intakePhotos[face];
+      if (!file) continue;
+      const path = `${userId}/intake/${batch}/${face}-${crypto.randomUUID()}`;
+      const { error: uploadError } = await supabase.storage.from("work-order-photos").upload(path, file, {
+        contentType: file.type, upsert: false,
+      });
+      if (uploadError) {
+        const { error: cleanupError } = stagedPhotos.length
+          ? await supabase.storage.from("work-order-photos").remove(stagedPhotos.map((photo) => photo.path))
+          : { error: null };
+        setSaving(false);
+        showError(`Não foi possível enviar a foto ${label}: ${uploadError.message}.${cleanupError ? ` Falha ao remover fotos temporárias: ${cleanupError.message}` : ""} A OS não foi criada.`);
+        return;
+      }
+      stagedPhotos.push({ face, path, file_name: file.name, content_type: file.type });
+    }
+    const { data, error: createError } = await supabase.rpc("create_work_order_intake", {
+      p_order: payload,
+      p_customer: customerMode === "new" ? { name: newCustomerDraft.name.trim(), phone: newCustomerDraft.phone.trim(), customer_type: newCustomerDraft.customer_type, tax_id: normalizeTaxId(newCustomerDraft.tax_id, newCustomerDraft.customer_type) } : null,
+      p_secret: draft.device_unlock_type === "not_provided" ? null : deviceSecret,
+      p_photos: stagedPhotos,
+    });
     if (createError) {
-      showError(`Não foi possível abrir a OS: ${createError.message}`);
+      const { error: cleanupError } = await supabase.storage.from("work-order-photos").remove(stagedPhotos.map((photo) => photo.path));
+      setSaving(false);
+      showError(`Não foi possível confirmar a abertura da OS: ${createError.message}. Verifique a lista antes de tentar novamente.${cleanupError ? ` Falha ao remover fotos temporárias: ${cleanupError.message}` : ""}`);
       return;
     }
     if (!data || typeof data !== "object" || !("id" in data) || !("tracking_token" in data)) {
+      setSaving(false);
       showError("A OS foi processada, mas a resposta do servidor não trouxe o link seguro. Atualize a lista antes de continuar.");
       await refresh();
       return;
@@ -533,6 +581,9 @@ export function WorkOrders({
       qrIssue = issue instanceof Error ? issue.message : "falha inesperada";
     }
     setDraft(newDraft());
+    setDeviceSecret("");
+    setIntakePhotos({});
+    setCreateStep(0);
     setCustomerMode("existing");
     setNewCustomerDraft({ name: "", phone: "", customer_type: "individual", tax_id: "" });
     await refresh();
@@ -541,7 +592,20 @@ export function WorkOrders({
     setTrackingQr(qrData);
     if (qrIssue) showError(`OS #${result.os_number} criada e link disponível, mas não foi possível gerar o QR Code: ${qrIssue}`);
     else setNotice(`OS #${result.os_number} criada. Link seguro de acompanhamento disponível abaixo.`);
+    setSaving(false);
     showPrintDocument("thermal-label");
+  }
+
+  async function revealDeviceAccess() {
+    if (!selectedOrder) return;
+    const { data, error: accessError } = await supabase.rpc("get_work_order_device_access", { p_order_id: selectedOrder.id });
+    if (accessError) { showError(`Não foi possível consultar a senha: ${accessError.message}`); return; }
+    if (!data) { showError("Não há senha registrada para esta OS."); return; }
+    if ((data.type !== "pattern" && data.type !== "alphanumeric") || typeof data.secret !== "string") {
+      showError("O servidor retornou dados de desbloqueio inválidos.");
+      return;
+    }
+    setRevealedAccess({ type: data.type, secret: data.secret });
   }
 
   async function generateTrackingLink() {
@@ -764,40 +828,35 @@ export function WorkOrders({
     await refresh();
   }
 
+  async function uploadOrderPhoto(orderId: string, file: File, stage: WorkOrderAttachment["photo_stage"], face: DeviceFace): Promise<string | null> {
+    if (!file.type.startsWith("image/") || file.size > 10 * 1024 * 1024) return "Imagem inválida ou maior que 10 MB";
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const objectPath = `${orderId}/${crypto.randomUUID()}-${safeName}`;
+    const { error: uploadError } = await supabase.storage.from("work-order-photos").upload(objectPath, file, {
+      contentType: file.type,
+      upsert: false,
+    });
+    if (uploadError) return uploadError.message;
+    const { error: metadataError } = await supabase.from("work_order_attachments").insert({
+      work_order_id: orderId, object_path: objectPath, file_name: file.name,
+      content_type: file.type, photo_stage: stage, device_face: face, created_by: userId,
+    });
+    if (metadataError) {
+      const { error: cleanupError } = await supabase.storage.from("work-order-photos").remove([objectPath]);
+      return `Falha ao registrar a imagem: ${metadataError.message}${cleanupError ? `; falha ao remover arquivo enviado: ${cleanupError.message}` : ""}`;
+    }
+    return null;
+  }
+
   async function addPhotos(files: FileList | null) {
     if (!selectedOrder || !files?.length) return;
     setSaving(true);
     setError("");
     for (const file of Array.from(files)) {
-      if (!file.type.startsWith("image/") || file.size > 10 * 1024 * 1024) {
+      const issue = await uploadOrderPhoto(selectedOrder.id, file, photoStage, photoFace);
+      if (issue) {
         setSaving(false);
-        showError(`O arquivo ${file.name} não é uma imagem válida ou excede 10 MB.`);
-        return;
-      }
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const objectPath = `${selectedOrder.id}/${crypto.randomUUID()}-${safeName}`;
-      const { error: uploadError } = await supabase.storage.from("work-order-photos").upload(objectPath, file, {
-        contentType: file.type,
-        upsert: false,
-      });
-      if (uploadError) {
-        setSaving(false);
-        showError(`Não foi possível enviar ${file.name}: ${uploadError.message}`);
-        return;
-      }
-      const { error: metadataError } = await supabase.from("work_order_attachments").insert({
-        work_order_id: selectedOrder.id,
-        object_path: objectPath,
-        file_name: file.name,
-        content_type: file.type,
-        photo_stage: photoStage,
-        device_face: photoFace,
-        created_by: userId,
-      });
-      if (metadataError) {
-        await supabase.storage.from("work-order-photos").remove([objectPath]);
-        setSaving(false);
-        showError(`A imagem ${file.name} foi enviada, mas não foi possível registrar seus dados: ${metadataError.message}`);
+        showError(`Não foi possível anexar ${file.name}: ${issue}`);
         return;
       }
     }
@@ -954,7 +1013,10 @@ export function WorkOrders({
               <section><h3>Acessórios recebidos</h3><span>{selectedOrder.accessories.length ? selectedOrder.accessories.join(", ") : "Nenhum acessório marcado"}</span></section>
               <section><h3>Condição física registrada</h3><span>{selectedOrder.physical_condition.length ? selectedOrder.physical_condition.join(", ") : "Sem observações"}</span></section>
               <section className="span-all"><h3>Autorizações do cliente</h3><span>{selectedOrder.customer_authorizations.diagnosis ? "Diagnóstico autorizado" : "Diagnóstico não marcado"} · {selectedOrder.customer_authorizations.data_access ? "Acesso a dados autorizado" : "Acesso a dados não autorizado"}</span></section>
-              <section><h3>Desbloqueio do aparelho</h3><span>{deviceUnlockOptions.find(([value]) => value === selectedOrder.customer_authorizations.device_unlock_type)?.[1] ?? "Não informado"}</span><span>{selectedOrder.customer_authorizations.device_unlock_authorized ? "Cliente autorizou o desbloqueio" : "Desbloqueio não autorizado"}</span></section>
+              <section><h3>Desbloqueio do aparelho</h3><span>{deviceUnlockOptions.find(([value]) => value === selectedOrder.customer_authorizations.device_unlock_type)?.[1] ?? "Não informado"}</span><span>{selectedOrder.customer_authorizations.device_unlock_authorized ? "Cliente autorizou o desbloqueio" : "Desbloqueio não autorizado"}</span>
+                {selectedOrder.delivery_status !== "delivered" && (["admin", "manager"].includes(role) || (role === "technician" && selectedOrder.technician_id === userId)) && selectedOrder.customer_authorizations.device_unlock_type !== "not_provided" && <button className="button secondary" type="button" onClick={() => revealedAccess ? setRevealedAccess(null) : void revealDeviceAccess()}>{revealedAccess ? "Ocultar senha" : "Consultar senha"}</button>}
+                {revealedAccess && (revealedAccess.type === "pattern" ? <PatternInput value={revealedAccess.secret} readOnly /> : <strong>{revealedAccess.secret}</strong>)}
+              </section>
               <section><h3>iCloud / Buscar iPhone</h3><span>{iCloudStatusOptions.find(([value]) => value === selectedOrder.customer_authorizations.icloud_status)?.[1] ?? "Não verificado"}</span><span>Senha não registrada; acesso feito pelo cliente no aparelho.</span></section>
               <section className="span-all"><h3>Observações internas</h3><p>{selectedOrder.internal_notes || "Sem observações internas."}</p></section>
             </div>}
@@ -1093,6 +1155,7 @@ export function WorkOrders({
                   setCustomerMode("existing");
                   setNewCustomerDraft({ name: "", phone: "", customer_type: "individual", tax_id: "" });
                   setDraft({ ...newDraft(), customer_id: selectedOrder.customer_id, device_type: selectedOrder.device_type, brand: selectedOrder.brand, model: selectedOrder.model, color: selectedOrder.color, imei: selectedOrder.imei ?? "", serial_number: selectedOrder.serial_number ?? "", return_of_order_id: selectedOrder.id, reported_issue: `Retorno relacionado à OS #${selectedOrder.os_number}: ` });
+                  setCreateStep(0); setIntakePhotos({}); setDeviceSecret("");
                   setSelectedOrder(null);
                   setShowCreate(true);
                 }}>Abrir OS de retorno</button>
@@ -1124,10 +1187,11 @@ export function WorkOrders({
         </section>
       ) : showCreate ? (
         <section className="panel work-order-create">
-          <div className="panel-heading"><div><h2>Nova ordem de serviço</h2><p>Cadastre o equipamento no balcão e envie o comprovante de entrada.</p></div><button className="button secondary" type="button" onClick={() => setShowCreate(false)}>Cancelar</button></div>
+          <div className="panel-heading"><div><h2>Nova ordem de serviço</h2><p>Preencha os dados em três etapas.</p></div><button className="button secondary" type="button" disabled={saving} onClick={() => { setShowCreate(false); setDeviceSecret(""); setIntakePhotos({}); setCreateStep(0); }}>Cancelar</button></div>
           <form onSubmit={(event) => void createOrder(event)}>
+            <ol className="work-order-steps" aria-label="Etapas do cadastro">{["Cliente", "Aparelho e fotos", "Defeitos"].map((label, index) => <li key={label} aria-current={createStep === index ? "step" : undefined} className={createStep === index ? "active" : ""}><span>{index + 1}</span>{label}</li>)}</ol>
             <div className="work-order-form-grid">
-              <div className="work-order-customer-entry span-all">
+              {createStep === 0 && <div className="work-order-customer-entry span-all">
                 <div className="work-order-customer-mode" role="group" aria-label="Cadastro de cliente da ordem">
                   <button type="button" className={customerMode === "existing" ? "active" : ""} aria-pressed={customerMode === "existing"} onClick={() => setCustomerMode("existing")}>Selecionar cliente cadastrado</button>
                   <button type="button" className={customerMode === "new" ? "active" : ""} aria-pressed={customerMode === "new"} onClick={() => setCustomerMode("new")}>Cadastrar cliente agora</button>
@@ -1152,7 +1216,8 @@ export function WorkOrders({
                     <label>Telefone / WhatsApp<input required type="tel" maxLength={30} autoComplete="tel" value={newCustomerDraft.phone} onChange={(event) => setNewCustomerDraft({ ...newCustomerDraft, phone: event.target.value })} /></label>
                     <p className="field-hint">O cliente e a OS serão salvos juntos. Se a abertura da OS falhar, o cadastro do cliente também será desfeito.</p>
                   </div>}
-              </div>
+              </div>}
+              {createStep === 1 && <>
               <label>Tipo de equipamento<select value={draft.device_type} onChange={(event) => setDraft({ ...draft, device_type: event.target.value })}>{["Celular", "Computador", "Notebook", "Tablet", "Outro"].map((item) => <option key={item}>{item}</option>)}</select></label>
               <label>Marca<input value={draft.brand} onChange={(event) => setDraft({ ...draft, brand: event.target.value })} /></label>
               <label>Modelo<input value={draft.model} onChange={(event) => setDraft({ ...draft, model: event.target.value })} /></label>
@@ -1162,22 +1227,37 @@ export function WorkOrders({
               <div className="span-all work-order-access-metadata">
                 <h3>Acesso seguro ao aparelho</h3>
                 <div className="work-order-access-fields">
-                  <label>Tipo de bloqueio<select value={draft.device_unlock_type} onChange={(event) => setDraft({ ...draft, device_unlock_type: event.target.value as DeviceUnlockType })}>{deviceUnlockOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                  <label className="work-order-check"><input type="checkbox" checked={draft.device_unlock_authorized} onChange={(event) => setDraft({ ...draft, device_unlock_authorized: event.target.checked })} />Cliente autoriza o desbloqueio para testes</label>
+                  <label>Tipo de bloqueio<select value={draft.device_unlock_type} onChange={(event) => { setDeviceSecret(""); setDraft({ ...draft, device_unlock_type: event.target.value as DeviceUnlockType }); }}>{deviceUnlockOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+                  <label className="work-order-check"><input type="checkbox" checked={draft.device_unlock_authorized} onChange={(event) => setDraft({ ...draft, device_unlock_authorized: event.target.checked })} />Cliente autoriza o registro da senha e o desbloqueio para testes</label>
                   <label>iPhone / iCloud — status<select value={draft.icloud_status} onChange={(event) => setDraft({ ...draft, icloud_status: event.target.value as ICloudStatus })}>{iCloudStatusOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+                  {draft.device_unlock_type === "alphanumeric" && <label>Senha do aparelho<input type="password" autoComplete="new-password" maxLength={200} value={deviceSecret} onChange={(event) => setDeviceSecret(event.target.value)} /></label>}
+                  {draft.device_unlock_type === "pattern" && <div><span className="work-order-signature-label">Desenhe o padrão ou selecione os pontos em ordem</span><PatternInput value={deviceSecret} onChange={setDeviceSecret} /></div>}
                 </div>
-                <p className="field-hint">Não informe nem registre senhas ou padrões nesta OS. O cliente deve desenhar o padrão ou digitar senhas diretamente no aparelho; o acesso ao iCloud também deve ser feito pelo cliente.</p>
+                <p className="field-hint">A senha do aparelho fica restrita a administradores, gerentes e ao técnico responsável e é removida na entrega. Não registre a senha do iCloud.</p>
               </div>
+              <fieldset><legend>Acessórios recebidos</legend>{accessoriesOptions.map((item) => <label className="work-order-check" key={item}><input type="checkbox" checked={draft.accessories.includes(item)} onChange={(event) => setDraft({ ...draft, accessories: event.target.checked ? [...draft.accessories, item] : draft.accessories.filter((entry) => entry !== item) })} />{item}</label>)}</fieldset>
+              <fieldset><legend>Estado físico</legend>{conditionOptions.map((item) => <label className="work-order-check" key={item}><input type="checkbox" checked={draft.physical_condition.includes(item)} onChange={(event) => setDraft({ ...draft, physical_condition: event.target.checked ? [...draft.physical_condition, item] : draft.physical_condition.filter((entry) => entry !== item) })} />{item}</label>)}</fieldset>
+              <div className="span-all work-order-section-divider"><h3>Fotos do aparelho</h3><p>Fotografe as seis faces indicadas. Cada imagem deve ter até 10 MB.</p></div>
+              <div className="span-all"><IntakePhotos photos={intakePhotos} onChange={(face, file) => {
+                if (file && (!file.type.startsWith("image/") || file.size > 10 * 1024 * 1024)) { showError("Selecione uma imagem de até 10 MB."); return; }
+                setIntakePhotos((current) => ({ ...current, [face]: file }));
+              }} /></div>
+              </>}
+              {createStep === 2 && <>
               <label>Prioridade<select value={draft.priority} onChange={(event) => setDraft({ ...draft, priority: event.target.value as Priority })}>{Object.entries(priorityNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
               <label>Prazo previsto<input type="datetime-local" value={draft.due_at} onChange={(event) => setDraft({ ...draft, due_at: event.target.value })} /></label>
               <label>Técnico responsável<select value={draft.technician_id} onChange={(event) => setDraft({ ...draft, technician_id: event.target.value })}><option value="">Atribuir depois</option>{team.filter((member) => ["technician", "admin", "manager"].includes(member.role)).map((member) => <option value={member.id} key={member.id}>{member.full_name}</option>)}</select></label>
               <label className="span-all">Descrição detalhada do defeito informado<textarea required maxLength={4000} placeholder="Descreva o problema, quando começou e em quais condições acontece." value={draft.reported_issue} onChange={(event) => setDraft({ ...draft, reported_issue: event.target.value })} /></label>
-              <fieldset><legend>Acessórios recebidos</legend>{accessoriesOptions.map((item) => <label className="work-order-check" key={item}><input type="checkbox" checked={draft.accessories.includes(item)} onChange={(event) => setDraft({ ...draft, accessories: event.target.checked ? [...draft.accessories, item] : draft.accessories.filter((entry) => entry !== item) })} />{item}</label>)}</fieldset>
-              <fieldset><legend>Estado físico</legend>{conditionOptions.map((item) => <label className="work-order-check" key={item}><input type="checkbox" checked={draft.physical_condition.includes(item)} onChange={(event) => setDraft({ ...draft, physical_condition: event.target.checked ? [...draft.physical_condition, item] : draft.physical_condition.filter((entry) => entry !== item) })} />{item}</label>)}</fieldset>
               <label className="span-all">Observações internas<textarea value={draft.internal_notes} onChange={(event) => setDraft({ ...draft, internal_notes: event.target.value })} /></label>
               <label className="work-order-check"><input type="checkbox" checked={draft.authorize_diagnosis} onChange={(event) => setDraft({ ...draft, authorize_diagnosis: event.target.checked })} />Cliente autoriza diagnóstico inicial</label>
               <label className="work-order-check"><input type="checkbox" checked={draft.authorize_data_access} onChange={(event) => setDraft({ ...draft, authorize_data_access: event.target.checked })} />Cliente autoriza acesso a dados necessários</label>
-              <button className="button primary span-all" type="submit" disabled={saving || !canEdit}>{saving ? "Abrindo OS…" : "Abrir ordem e gerar comprovante"}</button>
+              </>}
+              <div className="work-order-form-actions span-all">
+                {createStep > 0 && <button className="button secondary" type="button" disabled={saving} onClick={() => { setError(""); setCreateStep(createStep - 1); }}>Voltar</button>}
+                {createStep < 2 ? <button className="button primary" type="button" onClick={() => {
+                  if (createStep === 0 ? validateCustomer() : validateDevice()) { setError(""); setCreateStep(createStep + 1); }
+                }}>Próxima etapa</button> : <button className="button primary" type="submit" disabled={saving || !canEdit}>{saving ? "Abrindo OS e enviando fotos…" : "Abrir ordem e gerar comprovante"}</button>}
+              </div>
             </div>
           </form>
         </section>
@@ -1201,7 +1281,7 @@ export function WorkOrders({
           </section>
 
           <section className="panel work-order-list">
-            <div className="panel-heading"><div><h2>Ordens de serviço <span className="heading-count">{filteredOrders.length}</span></h2><p>Fila ordenada por prioridade e prazo mais próximo.</p></div><button className="button primary" type="button" onClick={() => { setShowCreate(true); setCreatedLink(""); }} disabled={!canEdit}>+ Nova OS</button></div>
+            <div className="panel-heading"><div><h2>Ordens de serviço <span className="heading-count">{filteredOrders.length}</span></h2><p>Fila ordenada por prioridade e prazo mais próximo.</p></div><button className="button primary" type="button" onClick={() => { setShowCreate(true); setCreatedLink(""); setCreateStep(0); }} disabled={!canEdit}>+ Nova OS</button></div>
             <div className="work-order-filters">
               <input type="search" placeholder="OS, cliente, telefone, equipamento ou defeito" value={query} onChange={(event) => setQuery(event.target.value)} />
               <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as WorkOrderStatus | "all"); setPickupOnly(false); }}><option value="all">Todos os status</option>{statuses.map((status) => <option key={status} value={status}>{statusNames[status]}</option>)}</select>
