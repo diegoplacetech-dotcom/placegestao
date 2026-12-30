@@ -807,7 +807,7 @@ export function WorkOrders({
   }
 
   async function assignRole(profile: TeamOption, nextRole: string) {
-    const { error: roleError } = await supabase.from("profiles").update({ role: nextRole }).eq("id", profile.id);
+    const { error: roleError } = await supabase.from("profiles").update({ role: nextRole }).eq("id", profile.id).select("id").single();
     if (roleError) {
       showError(`Não foi possível alterar a função de ${profile.full_name}: ${roleError.message}`);
       return;
@@ -1227,7 +1227,7 @@ export function WorkOrders({
 
           {canManageTeam && <section className="panel work-order-access">
             <div className="panel-heading"><div><h2>Funções e permissões da OS</h2><p>Administrador/gerente define se cada usuário atua como atendente, técnico ou financeiro.</p></div></div>
-            <div className="table-wrap"><table><thead><tr><th>USUÁRIO</th><th>FUNÇÃO ATUAL</th><th>PERMISSÃO OS</th></tr></thead><tbody>{team.map((member) => <tr key={member.id}><td>{member.full_name || "Usuário"}</td><td>{member.role}</td><td><select value={["admin", "manager"].includes(member.role) ? "admin" : ["attendant", "sales", "staff"].includes(member.role) ? "attendant" : member.role} disabled={member.id === userId || !canManageTeam} onChange={(event) => void assignRole(member, event.target.value)}><option value="admin">Administrador</option><option value="attendant">Atendente</option><option value="technician">Técnico</option><option value="finance">Financeiro</option></select></td></tr>)}</tbody></table></div>
+            <div className="table-wrap"><table><thead><tr><th>USUÁRIO</th><th>FUNÇÃO ATUAL</th><th>PERMISSÃO OS</th></tr></thead><tbody>{team.map((member) => <tr key={member.id}><td>{member.full_name || "Usuário"}</td><td>{member.role}</td><td><select value={["attendant", "sales", "staff"].includes(member.role) ? "attendant" : member.role} disabled={member.id === userId || (role !== "admin" && member.role === "admin")} onChange={(event) => void assignRole(member, event.target.value)}><option value="admin" disabled={role !== "admin"}>Administrador</option><option value="manager">Gerente</option><option value="attendant">Atendente</option><option value="technician">Técnico</option><option value="finance">Financeiro</option></select></td></tr>)}</tbody></table></div>
           </section>}
         </>
       )}

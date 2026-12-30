@@ -87,6 +87,7 @@ test("financeiro mantém integridade em transações simultâneas no PostgreSQL"
   query(`
     create role anon;
     create role authenticated;
+    create role service_role;
     create schema auth;
     create schema extensions;
     create schema storage;

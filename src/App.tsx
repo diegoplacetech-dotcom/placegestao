@@ -11,6 +11,7 @@ import { ProductImageEditor, ProductImagePicker, ProductThumbnail, useProductIma
 import { saveProductImage, validateProductImage } from "./product-image";
 import { CustomerKind, documentDigits, formatTaxId, hasValidCustomerDocument, isValidCnpj, isValidCpf, normalizeTaxId } from "./customer-document";
 import { mergeReceivableBalances } from "./finance";
+import { CreateTeamUser, PasswordSetup, pendingPasswordRole } from "./TeamAccess";
 
 declare global {
   interface ImportMetaEnv {
@@ -272,7 +273,7 @@ function App() {
   }, []);
 
   const loadData = useCallback(async (throwOnFailure = false) => {
-    if (!supabase || !session) return;
+    if (!supabase || !session || session.user.role === pendingPasswordRole) return;
     setLoading(true);
     setError("");
     setReceivablesAvailable(null);
@@ -952,12 +953,14 @@ function App() {
             <label>E-mail<input type="email" autoComplete="email" value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} required placeholder="voce@empresa.com" /></label>
             <label>Senha<input type="password" autoComplete="current-password" value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} required placeholder="Sua senha" /></label>
             <button className="button primary wide" disabled={loginLoading}>{loginLoading ? "Entrando…" : "Entrar"} <Icon name="arrow" /></button>
-            <span className="login-help">Ainda não tem usuário? Cadastre-o em Authentication → Users no painel Supabase.</span>
+            <span className="login-help">Ainda não tem usuário? Solicite acesso a um administrador ou gerente.</span>
           </form>
         </section>
       </main>
     );
   }
+
+  if (session.user.role === pendingPasswordRole) return <PasswordSetup supabase={supabase} />;
 
   const financeRole = team.find((member) => member.id === session.user.id)?.role ?? "staff";
   const financeEnabled = import.meta.env.VITE_FINANCE_DRAFT === "true" && ["admin", "manager", "finance"].includes(financeRole);
@@ -1248,7 +1251,7 @@ function App() {
           </section>}
 
           {page === "Equipe" && <section className="panel data-panel">
-            <div className="panel-heading"><div><h2>Equipe <span className="heading-count">{team.length}</span></h2><p>Usuários com acesso ao sistema da sua loja.</p></div></div>
+            <div className="panel-heading"><div><h2>Equipe <span className="heading-count">{team.length}</span></h2><p>Usuários com acesso ao sistema da sua loja.</p></div><CreateTeamUser supabase={supabase} role={financeRole} onCreated={loadData} /></div>
             {team.length === 0 ? <EmptyState title="Nenhum perfil encontrado" detail="Crie um usuário em Authentication → Users no Supabase. O perfil será criado automaticamente quando a migração estiver ativa." /> : <div className="table-wrap"><table><thead><tr><th>PESSOA</th><th>FUNÇÃO</th><th>DESDE</th></tr></thead><tbody>{team.map((member) => <tr key={member.id}><td><div className="person-cell"><span className="person-avatar">{member.full_name.charAt(0).toUpperCase()}</span><strong>{member.full_name}</strong></div></td><td><span className="badge neutral">{roleName(member.role)}</span></td><td>{new Intl.DateTimeFormat("pt-BR").format(new Date(member.created_at))}</td></tr>)}</tbody></table></div>}
           </section>}
         </section>

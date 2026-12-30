@@ -14,6 +14,7 @@ test("finance drafts preserve real sales and work-order migrations and their per
     await db.exec(`
       create role anon;
       create role authenticated;
+      create role service_role;
       create schema auth;
       create schema extensions;
       create schema storage;
