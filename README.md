@@ -17,9 +17,19 @@ Não use a chave `service_role` no navegador nem a envie para o repositório.
 3. Configure a URL local/de produção em **Authentication → URL Configuration** conforme seu ambiente.
 4. As tabelas ficam protegidas por RLS e só usuários autenticados podem consultar os dados. O registro de venda usa uma função transacional que confere e baixa o estoque compartilhado e cria as parcelas a receber.
 
+## Configurações
+
+O módulo **Configurações** permite cadastrar uma matriz e suas filiais após aplicar `20261230200000_company_establishments.sql`. Todos os usuários autenticados podem consultar os dados; somente administradores e gerentes podem cadastrar ou editar. O CNPJ é enviado à BrasilAPI para buscar dados públicos, mas os regimes devem ser informados e revisados com a contabilidade. A opção IBS/CBS no Simples inclui a data de início informada; o cadastro não mantém histórico e não formaliza a opção perante órgãos fiscais.
+
+**Atenção:** cadastrar filiais não separa estoque, clientes ou operações. A aplicação ainda não usa esses cadastros para cálculo de tributos ou emissão de NF-e, NFC-e ou NFS-e e não recebe certificados digitais ou senhas. Configurações de clientes, estoque e emissão fiscal permanecem futuras. Não utilize o cadastro como comprovação de conformidade fiscal. Referências: [Receita Federal — IBS e CBS](https://www.gov.br/receitafederal/pt-br/assuntos/noticias/2025/dezembro/comunicado-conjunto) e [orientação sobre a opção no Simples Nacional](https://www.gov.br/memp/pt-br/assuntos/noticias/receita-federal-alerta-comeca-hoje-o-prazo-para-opcao-pelo-simples-nacional-e-para-a-escolha-do-modelo-de-recolhimento-do-ibs-e-da-cbs-em-2027).
+
 Novos clientes exigem CPF válido para pessoa física ou CNPJ válido para pessoa jurídica, sem duplicidades. Clientes antigos sem documento válido devem ser atualizados antes de serem usados em novas OS ou vendas. Vendas sem cliente identificado continuam permitidas, exceto nas formas que já exigem cliente.
 
 Na página **Clientes**, é possível consultar os dados e o histórico de vendas PDV/NFC-e, rascunhos de NF-e e ordens de serviço, editar o cadastro e marcar o cliente como inativo. Inativos não podem ser usados em novas vendas ou OS; reative-os no cadastro quando necessário. Clientes com vendas, OS, rascunhos de NF-e ou contas vinculadas não podem ser excluídos. O histórico de OS respeita as permissões de acesso do usuário.
+
+Na listagem de clientes, as abas separam pessoas físicas e jurídicas. A busca pode abranger todos os dados ou ser limitada a nome, CPF/CNPJ e inscrições, telefone, e-mail ou endereço; documentos e telefones podem ser pesquisados com ou sem pontuação.
+
+Ao digitar o CEP no cadastro ou edição de clientes, o número do CEP é enviado ao ViaCEP para preencher endereço, bairro, cidade, UF e código IBGE. Informe número e complemento e confira os dados; CEPs genéricos podem não trazer todos os campos. Se a consulta falhar ou o CEP não for encontrado, preencha o endereço manualmente.
 
 ## Imagens de produtos
 
@@ -32,6 +42,8 @@ O produto é cadastrado antes do envio da imagem. Se o envio ou vínculo falhar,
 ## Compras — entrada no estoque
 
 Em **Fornecedores**, cadastre pessoas físicas ou jurídicas com CPF/CNPJ válido e único, consulte e edite dados de contato e endereço, ou inative o cadastro. Fornecedores com compras não podem ser excluídos. A migration cria cadastros a partir dos fornecedores das entradas já existentes, preservando o nome e documento originais de cada nota.
+
+Ao informar um CNPJ, os dados públicos são consultados na BrasilAPI para auxiliar no preenchimento do fornecedor. Ao digitar o CEP, de pessoa física ou jurídica, o ViaCEP fornece os dados de endereço disponíveis; número e complemento devem ser conferidos. Os dados podem ser ajustados manualmente, inclusive se a consulta falhar ou retornar informações incompletas.
 
 O módulo permite entrada avulsa ou importação manual de XML completo de NF-e modelo 55. Na entrada avulsa, selecione um fornecedor ativo previamente cadastrado. No XML, o fornecedor é localizado pelo CPF/CNPJ; se ainda não existir, nome e documento são cadastrados automaticamente na mesma transação da confirmação, e os demais dados podem ser completados em Fornecedores. O cadastro existente não é sobrescrito pelo XML e fornecedores inativos precisam ser reativados. A leitura do XML não comprova a identidade do emitente: confira os dados antes de confirmar.
 
