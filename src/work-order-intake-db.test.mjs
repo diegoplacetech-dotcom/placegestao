@@ -43,6 +43,7 @@ test("device access requires consent, is restricted to authorized roles and is d
       technician_id: "22222222-2222-4222-8222-222222222222",
       customer_authorizations: { device_unlock_type: "pattern", device_unlock_authorized: authorized },
     });
+
     const photos = ["front", "back", "left", "right", "top", "bottom"].map((face) => ({
       face, path: `11111111-1111-4111-8111-111111111111/intake/batch/${face}`, file_name: `${face}.png`, content_type: "image/png",
     }));
@@ -66,6 +67,36 @@ test("device access requires consent, is restricted to authorized roles and is d
     await db.query("update public.work_orders set delivery_status = 'delivered' where id = $1", [id]);
     assert.equal((await db.query("select count(*)::int as count from public.work_order_device_access")).rows[0].count, 0);
     await assert.rejects(db.query("select public.get_work_order_device_access($1)", [id]), /não pode consultar/);
+  } finally {
+    await db.close();
+  }
+});
+
+test("cell phone brands are reusable, unique ignoring case and restricted to the work order team", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      create role anon;
+      create role authenticated;
+      create function public.work_order_can_read() returns boolean language sql stable as $$
+        select current_setting('test.role', true) in ('attendant', 'finance')
+      $$;
+      create function public.work_order_can_edit() returns boolean language sql stable as $$
+        select current_setting('test.role', true) = 'attendant'
+      $$;
+    `);
+    await db.exec(await readFile(new URL("../supabase/migrations/20261230183000_create_cell_phone_brands.sql", import.meta.url), "utf8"));
+    await db.exec("set role authenticated; select set_config('test.role', 'attendant', false)");
+    await db.query("insert into public.cell_phone_brands(name) values ($1)", ["Samsung"]);
+    assert.deepEqual((await db.query("select name from public.cell_phone_brands")).rows, [{ name: "Samsung" }]);
+    await assert.rejects(db.query("insert into public.cell_phone_brands(name) values ($1)", ["samsung"]), /unique/i);
+    await assert.rejects(db.query("insert into public.cell_phone_brands(name) values ($1)", ["   "]), /check constraint/i);
+    await assert.rejects(db.query("insert into public.cell_phone_brands(name) values ($1)", [" Apple "]), /check constraint/i);
+    await db.exec("select set_config('test.role', 'finance', false)");
+    assert.equal((await db.query("select name from public.cell_phone_brands")).rows.length, 1);
+    await assert.rejects(db.query("insert into public.cell_phone_brands(name) values ($1)", ["Apple"]), /row-level security/i);
+    await db.exec("select set_config('test.role', 'other', false)");
+    assert.equal((await db.query("select name from public.cell_phone_brands")).rows.length, 0);
   } finally {
     await db.close();
   }

@@ -11,6 +11,7 @@ type CustomerOption = CustomerReference;
 type TeamOption = { id: string; full_name: string; role: string };
 type ProductOption = { id: string; name: string; sku: string; stock: number; cost_price: number; sale_price: number };
 type ServiceOption = { id: string; name: string; price: number };
+type CellPhoneBrand = { id: string; name: string };
 export type WorkOrderStatus = "pending" | "parts_requested" | "repair_started" | "no_repair" | "completed";
 type Priority = "low" | "normal" | "high" | "urgent";
 type DeviceUnlockType = "not_provided" | "pattern" | "alphanumeric";
@@ -291,6 +292,13 @@ export function WorkOrders({
   const [showCreate, setShowCreate] = useState(false);
   const [draft, setDraft] = useState<CreateDraft>(newDraft());
   const [createStep, setCreateStep] = useState(0);
+  const [brands, setBrands] = useState<CellPhoneBrand[]>([]);
+  const [brandsLoading, setBrandsLoading] = useState(false);
+  const [brandsError, setBrandsError] = useState("");
+  const [showBrandForm, setShowBrandForm] = useState(false);
+  const [newBrand, setNewBrand] = useState("");
+  const [brandSaving, setBrandSaving] = useState(false);
+  const brandsRequest = useRef(0);
   const [intakePhotos, setIntakePhotos] = useState<Partial<Record<IntakeFace, File>>>({});
   const [deviceSecret, setDeviceSecret] = useState("");
   const [revealedAccess, setRevealedAccess] = useState<{ type: "pattern" | "alphanumeric"; secret: string } | null>(null);
@@ -352,6 +360,24 @@ export function WorkOrders({
   }, [supabase]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  const loadBrands = useCallback(async () => {
+    const request = ++brandsRequest.current;
+    setBrandsLoading(true);
+    setBrandsError("");
+    const { data, error: loadError } = await supabase.from("cell_phone_brands").select("id,name").order("name");
+    if (request !== brandsRequest.current) return;
+    if (loadError) {
+      setBrandsError(`Não foi possível carregar as marcas: ${loadError.message}`);
+    } else {
+      setBrands((data ?? []) as CellPhoneBrand[]);
+    }
+    setBrandsLoading(false);
+  }, [supabase]);
+
+  useEffect(() => {
+    if (showCreate && createStep === 1 && draft.device_type === "Celular") void loadBrands();
+  }, [showCreate, createStep, draft.device_type, loadBrands]);
 
   useEffect(() => {
     if (!selectedOrder) {
@@ -473,6 +499,35 @@ export function WorkOrders({
   function showError(message: string) {
     setError(message);
     setNotice("");
+  }
+
+  async function createBrand() {
+    const name = newBrand.trim();
+    if (!name) {
+      showError("Informe o nome da marca.");
+      return;
+    }
+    setBrandSaving(true);
+    setError("");
+    const { data, error: createError } = await supabase.from("cell_phone_brands")
+      .insert({ name }).select("id,name").single();
+    setBrandSaving(false);
+    if (createError) {
+      showError(createError.code === "23505" ? "Esta marca já está cadastrada. Selecione-a na lista." : `Não foi possível cadastrar a marca: ${createError.message}`);
+      if (createError.code === "23505") await loadBrands();
+      return;
+    }
+    if (!data) {
+      showError("A marca foi enviada, mas não houve confirmação do cadastro. Atualize a lista antes de tentar novamente.");
+      await loadBrands();
+      return;
+    }
+    const brand: CellPhoneBrand = { id: data.id, name: data.name };
+    setBrands((current) => [...current, brand].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")));
+    setDraft((current) => ({ ...current, brand: brand.name }));
+    setNewBrand("");
+    setShowBrandForm(false);
+    setNotice("Marca cadastrada e selecionada.");
   }
 
   function validateCustomer() {
@@ -1187,7 +1242,7 @@ export function WorkOrders({
         </section>
       ) : showCreate ? (
         <section className="panel work-order-create">
-          <div className="panel-heading"><div><h2>Nova ordem de serviço</h2><p>Preencha os dados em três etapas.</p></div><button className="button secondary" type="button" disabled={saving} onClick={() => { setShowCreate(false); setDeviceSecret(""); setIntakePhotos({}); setCreateStep(0); }}>Cancelar</button></div>
+          <div className="panel-heading"><div><h2>Nova ordem de serviço</h2><p>Preencha os dados em três etapas.</p></div><button className="button secondary" type="button" disabled={saving || brandSaving} onClick={() => { setShowCreate(false); setDeviceSecret(""); setIntakePhotos({}); setCreateStep(0); setShowBrandForm(false); setNewBrand(""); }}>Cancelar</button></div>
           <form onSubmit={(event) => void createOrder(event)}>
             <ol className="work-order-steps" aria-label="Etapas do cadastro">{["Cliente", "Aparelho e fotos", "Defeitos"].map((label, index) => <li key={label} aria-current={createStep === index ? "step" : undefined} className={createStep === index ? "active" : ""}><span>{index + 1}</span>{label}</li>)}</ol>
             <div className="work-order-form-grid">
@@ -1218,8 +1273,20 @@ export function WorkOrders({
                   </div>}
               </div>}
               {createStep === 1 && <>
-              <label>Tipo de equipamento<select value={draft.device_type} onChange={(event) => setDraft({ ...draft, device_type: event.target.value })}>{["Celular", "Computador", "Notebook", "Tablet", "Outro"].map((item) => <option key={item}>{item}</option>)}</select></label>
-              <label>Marca<input value={draft.brand} onChange={(event) => setDraft({ ...draft, brand: event.target.value })} /></label>
+              <label>Tipo de equipamento<select value={draft.device_type} disabled={brandSaving} onChange={(event) => setDraft({ ...draft, device_type: event.target.value })}>{["Celular", "Computador", "Notebook", "Tablet", "Outro"].map((item) => <option key={item}>{item}</option>)}</select></label>
+              {draft.device_type === "Celular" ? <div className="work-order-brand-entry">
+                <label>Marca<select value={draft.brand} disabled={brandsLoading || Boolean(brandsError) || brandSaving} onChange={(event) => setDraft({ ...draft, brand: event.target.value })}>
+                  <option value="">{brandsLoading ? "Carregando marcas..." : "Selecione uma marca"}</option>
+                  {draft.brand && !brands.some((brand) => brand.name === draft.brand) && <option value={draft.brand}>{draft.brand} (marca da OS)</option>}
+                  {brands.map((brand) => <option value={brand.name} key={brand.id}>{brand.name}</option>)}
+                </select></label>
+                {brandsError && <div className="work-order-brand-error" role="alert">{brandsError} <button type="button" className="text-button" onClick={() => void loadBrands()}>Tentar novamente</button></div>}
+                <button type="button" className="button secondary" disabled={brandsLoading || Boolean(brandsError) || brandSaving || !canEdit} onClick={() => setShowBrandForm(!showBrandForm)}>{showBrandForm ? "Fechar cadastro" : "+ Cadastrar marca"}</button>
+                {showBrandForm && <div className="work-order-brand-form">
+                  <label>Nome da marca<input maxLength={120} value={newBrand} onChange={(event) => setNewBrand(event.target.value)} placeholder="Ex.: Samsung" /></label>
+                  <button type="button" className="button secondary" disabled={brandSaving} onClick={() => void createBrand()}>{brandSaving ? "Salvando..." : "Salvar marca"}</button>
+                </div>}
+              </div> : <label>Marca<input value={draft.brand} onChange={(event) => setDraft({ ...draft, brand: event.target.value })} /></label>}
               <label>Modelo<input value={draft.model} onChange={(event) => setDraft({ ...draft, model: event.target.value })} /></label>
               <label>Cor<input value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })} /></label>
               <label>IMEI<input inputMode="numeric" maxLength={20} value={draft.imei} onChange={(event) => setDraft({ ...draft, imei: event.target.value })} /></label>
@@ -1253,8 +1320,8 @@ export function WorkOrders({
               <label className="work-order-check"><input type="checkbox" checked={draft.authorize_data_access} onChange={(event) => setDraft({ ...draft, authorize_data_access: event.target.checked })} />Cliente autoriza acesso a dados necessários</label>
               </>}
               <div className="work-order-form-actions span-all">
-                {createStep > 0 && <button className="button secondary" type="button" disabled={saving} onClick={() => { setError(""); setCreateStep(createStep - 1); }}>Voltar</button>}
-                {createStep < 2 ? <button className="button primary" type="button" onClick={() => {
+                {createStep > 0 && <button className="button secondary" type="button" disabled={saving || brandSaving} onClick={() => { setError(""); setCreateStep(createStep - 1); }}>Voltar</button>}
+                {createStep < 2 ? <button className="button primary" type="button" disabled={brandSaving} onClick={() => {
                   if (createStep === 0 ? validateCustomer() : validateDevice()) { setError(""); setCreateStep(createStep + 1); }
                 }}>Próxima etapa</button> : <button className="button primary" type="submit" disabled={saving || !canEdit}>{saving ? "Abrindo OS e enviando fotos…" : "Abrir ordem e gerar comprovante"}</button>}
               </div>
