@@ -23,7 +23,9 @@ Na página **Clientes**, é possível consultar os dados e o histórico de venda
 
 ## Imagens de produtos
 
-Cada produto pode ter uma imagem JPEG, PNG ou WebP de até 5 MB. Selecione a imagem ao cadastrar o produto ou use **Adicionar imagem / Alterar imagem** na página Estoque para produtos existentes. A imagem pode ser substituída ou removida; o arquivo fica no bucket privado `product-images`. Usuários autenticados geram links temporários, que podem ser usados por quem os possuir durante uma hora.
+A migration `20261230190000_restrict_product_edits.sql` deve ser aplicada antes de usar esta versão. Na página **Estoque**, somente gerentes e administradores podem editar os dados comerciais, fiscais e a imagem de um produto. A quantidade existente não é alterada pela edição; continua sendo movimentada por compras, vendas e OS. Se o produto for alterado durante a edição, atualize a lista antes de tentar novamente.
+
+Cada produto pode ter uma imagem JPEG, PNG ou WebP de até 5 MB. Gerentes e administradores podem selecionar a imagem ao cadastrar o produto ou usar **Adicionar imagem / Alterar imagem** para produtos existentes. Outros perfis continuam podendo cadastrar produtos, mas precisam de um gerente ou administrador para adicionar a imagem. A imagem pode ser substituída ou removida; o arquivo fica no bucket privado `product-images`. Usuários autenticados geram links temporários, que podem ser usados por quem os possuir durante uma hora.
 
 O produto é cadastrado antes do envio da imagem. Se o envio ou vínculo falhar, o sistema informa o erro: consulte o estoque e tente adicionar a imagem ao produto existente, sem cadastrá-lo novamente. Em caso de falha de conexão ou limpeza, pode ser necessário remover arquivos não utilizados do bucket após verificar os vínculos.
 

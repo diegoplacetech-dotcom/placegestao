@@ -49,6 +49,7 @@ type CustomerDraft = {
 type CnpjLookup = { status: "idle" | "loading" | "success" | "error"; message: string };
 type Product = {
   id: string;
+  version: number;
   name: string;
   image_path: string | null;
   sku: string;
@@ -220,6 +221,7 @@ function App() {
   const [modal, setModal] = useState<"customer" | "product" | "service" | null>(null);
   const [saving, setSaving] = useState(false);
   const [productImage, setProductImage] = useState<File | null>(null);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [imageProduct, setImageProduct] = useState<Product | null>(null);
   const [imageNotice, setImageNotice] = useState<{ message: string; warning: boolean } | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -280,7 +282,7 @@ function App() {
     try {
       const [customerResult, productResult, serviceResult, teamResult, salesResult, receivablesResult] = await Promise.all([
         supabase.from("customers").select("id,name,phone,email,customer_type,tax_id,trade_name,state_registration,municipal_registration,icms_registration_status,postal_code,street,number,complement,neighborhood,city,state,ibge_code,is_active,created_at").order("created_at", { ascending: false }),
-        supabase.from("products").select("id,name,image_path,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
+        supabase.from("products").select("id,version,name,image_path,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
         supabase.from("services").select("id,name,price").order("name"),
         supabase.from("profiles").select("id,full_name,role,created_at").order("created_at"),
         supabase.from("sales").select("id,sale_number,sale_type,customer_name,total_amount,payment_status,nfce_status,created_at").order("created_at", { ascending: false }).limit(30),
@@ -653,7 +655,7 @@ function App() {
   }, [page]);
 
   function openModal(type: "customer" | "product" | "service") {
-    if (type === "product") setProductImage(null);
+    if (type === "product") { setProductImage(null); setEditingProduct(null); }
     if (type === "customer") {
       setEditingCustomer(null);
       setCustomerInactive(false);
@@ -808,6 +810,10 @@ function App() {
       ["cClassTrib", optionalValue("cclasstrib"), /^\d{6}$/],
     ] as const;
     if (modal === "product") {
+      if (editingProduct && !["admin", "manager"].includes(team.find((member) => member.id === session?.user.id)?.role ?? "")) {
+        setError("Somente gerentes e administradores podem editar produtos.");
+        return;
+      }
       if (productImage) {
         const imageError = validateProductImage(productImage);
         if (imageError) {
@@ -842,16 +848,10 @@ function App() {
           ibge_code: optionalValue("ibge_code"),
           is_active: !customerInactive,
         };
-    const result = modal === "customer"
-      ? editingCustomer
-        ? await supabase.from("customers").update(customerValues).eq("id", editingCustomer.id).select("id").single()
-        : await supabase.from("customers").insert(customerValues).select("id").single()
-      : modal === "product"
-      ? await supabase.from("products").insert({
+    const productValues = {
           name: String(values.get("name") ?? "").trim(),
           sku: String(values.get("sku") ?? "").trim(),
           category: String(values.get("category") ?? "").trim(),
-          stock: Number(values.get("stock")),
           min_stock: Number(values.get("min_stock")),
           sale_price: Number(values.get("sale_price")),
           cost_price: Number(values.get("cost_price")),
@@ -871,13 +871,23 @@ function App() {
           cofins_cst: optionalValue("cofins_cst"),
           ibs_cbs_cst: optionalValue("ibs_cbs_cst"),
           cclasstrib: optionalValue("cclasstrib"),
-        }).select("id").single()
+        };
+    const result = modal === "customer"
+      ? editingCustomer
+        ? await supabase.from("customers").update(customerValues).eq("id", editingCustomer.id).select("id").single()
+        : await supabase.from("customers").insert(customerValues).select("id").single()
+      : modal === "product"
+      ? editingProduct
+        ? await supabase.from("products").update(productValues).eq("id", editingProduct.id).eq("version", editingProduct.version).select("id").maybeSingle()
+        : await supabase.from("products").insert({ ...productValues, stock: Number(values.get("stock")) }).select("id").single()
       : await supabase.from("services").insert({
           name: String(values.get("name") ?? "").trim(),
           price: Number(values.get("price")),
         });
     if (result.error) {
       setError(result.error.code === "23505" && modal === "customer" ? "CPF ou CNPJ já cadastrado. Consulte o documento para selecionar o cliente existente." : `Não foi possível salvar: ${result.error.message}`);
+    } else if (modal === "product" && editingProduct && !result.data) {
+      setError("O produto foi alterado ou removido, ou sua permissão mudou. Feche e atualize a lista antes de tentar novamente.");
     } else {
       let imageMessage = "";
       if (modal === "product" && productImage) {
@@ -963,6 +973,7 @@ function App() {
   if (session.user.role === pendingPasswordRole) return <PasswordSetup supabase={supabase} />;
 
   const financeRole = team.find((member) => member.id === session.user.id)?.role ?? "staff";
+  const canEditProduct = ["admin", "manager"].includes(financeRole);
   const financeEnabled = import.meta.env.VITE_FINANCE_DRAFT === "true" && ["admin", "manager", "finance"].includes(financeRole);
   const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Fornecedores: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Compras: "cart", Financeiro: "receipt", Equipe: "team", PDV: "cart", "NFC-e": "receipt", "NF-e": "receipt" };
   const pageDescription: Record<Page, string> = {
@@ -1247,7 +1258,7 @@ function App() {
             <div className="panel-heading"><div><h2>Produtos e peças <span className="heading-count">{products.length}</span></h2><p>Acompanhe estoque, preços e classificação fiscal dos produtos.</p></div><SearchBox value={query} onChange={setQuery} placeholder="Buscar produto, SKU, GTIN ou NCM..." /></div>
             {imageNotice && <div className={`alert ${imageNotice.warning ? "error" : "success"} sales-notice`} role={imageNotice.warning ? "alert" : "status"}>{imageNotice.message}</div>}
             {productImages.error && <div className="alert error sales-notice" role="alert">{productImages.error} <button type="button" className="text-button" onClick={() => void loadData()}>Tentar novamente</button></div>}
-            {filteredProducts.length === 0 ? <EmptyState title={query ? "Nenhum produto encontrado" : "Seu catálogo está vazio"} detail={query ? "Tente buscar por nome, categoria, SKU, GTIN ou NCM." : "Cadastre peças e acessórios para acompanhar os níveis de estoque."} action={!query ? <button className="button secondary" onClick={() => openModal("product")}><Icon name="plus" /> Cadastrar produto</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>IMAGEM</th><th>PRODUTO</th><th>CATEGORIA</th><th>SKU / GTIN</th><th>NCM / CEST</th><th>ESTOQUE</th><th>PREÇO DE VENDA</th><th>AÇÕES</th></tr></thead><tbody>{filteredProducts.map((product) => <tr key={product.id}><td><ProductThumbnail name={product.name} path={product.image_path} url={product.image_path ? productImages.urls[product.image_path] : undefined} /></td><td><strong>{product.name}</strong>{(product.brand || product.model) && <small className="cell-sub">{[product.brand, product.model].filter(Boolean).join(" · ")}</small>}</td><td>{product.category}</td><td><span className="sku">{product.sku}</span>{product.barcode && <small className="cell-sub">{product.barcode}</small>}</td><td>{product.ncm || "—"}{product.cest && <small className="cell-sub">{product.cest}</small>}</td><td><span className={product.stock <= product.min_stock ? "stock-low" : ""}>{product.stock} {product.unit}</span>{product.stock <= product.min_stock && <small className="cell-sub">Mínimo: {product.min_stock}</small>}</td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(product.sale_price)}</td><td><button type="button" className="text-button" onClick={() => { setImageNotice(null); setImageProduct(product); }}>{product.image_path ? "Alterar imagem" : "Adicionar imagem"}</button></td></tr>)}</tbody></table></div>}
+            {filteredProducts.length === 0 ? <EmptyState title={query ? "Nenhum produto encontrado" : "Seu catálogo está vazio"} detail={query ? "Tente buscar por nome, categoria, SKU, GTIN ou NCM." : "Cadastre peças e acessórios para acompanhar os níveis de estoque."} action={!query ? <button className="button secondary" onClick={() => openModal("product")}><Icon name="plus" /> Cadastrar produto</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>IMAGEM</th><th>PRODUTO</th><th>CATEGORIA</th><th>SKU / GTIN</th><th>NCM / CEST</th><th>ESTOQUE</th><th>PREÇO DE VENDA</th><th>AÇÕES</th></tr></thead><tbody>{filteredProducts.map((product) => <tr key={product.id}><td><ProductThumbnail name={product.name} path={product.image_path} url={product.image_path ? productImages.urls[product.image_path] : undefined} /></td><td><strong>{product.name}</strong>{(product.brand || product.model) && <small className="cell-sub">{[product.brand, product.model].filter(Boolean).join(" · ")}</small>}</td><td>{product.category}</td><td><span className="sku">{product.sku}</span>{product.barcode && <small className="cell-sub">{product.barcode}</small>}</td><td>{product.ncm || "—"}{product.cest && <small className="cell-sub">{product.cest}</small>}</td><td><span className={product.stock <= product.min_stock ? "stock-low" : ""}>{product.stock} {product.unit}</span>{product.stock <= product.min_stock && <small className="cell-sub">Mínimo: {product.min_stock}</small>}</td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(product.sale_price)}</td><td>{canEditProduct ? <><button type="button" className="text-button" onClick={() => { setError(""); setProductImage(null); setEditingProduct(product); setModal("product"); }}>Editar produto</button>{" · "}<button type="button" className="text-button" onClick={() => { setImageNotice(null); setImageProduct(product); }}>{product.image_path ? "Alterar imagem" : "Adicionar imagem"}</button></> : "—"}</td></tr>)}</tbody></table></div>}
           </section>}
 
           {page === "Equipe" && <section className="panel data-panel">
@@ -1259,7 +1270,7 @@ function App() {
 
       {imageProduct && supabase && <ProductImageEditor supabase={supabase} product={imageProduct} imageUrl={imageProduct.image_path ? productImages.urls[imageProduct.image_path] : undefined} onClose={() => setImageProduct(null)} onUpdated={async (warning) => { setImageProduct(null); await loadData(); setImageNotice({ message: warning ?? "Imagem do produto atualizada.", warning: Boolean(warning) }); }} />}
       {modal && <div className="modal-backdrop" onMouseDown={(event) => { if (!saving && event.target === event.currentTarget) setModal(null); }}><form className={`modal-card ${modal === "customer" ? "customer-modal" : modal === "product" ? "product-modal" : ""}`} onSubmit={handleSave}>
-        <div className="modal-heading"><div><span className="eyebrow">CADASTRO</span><h2>{modal === "customer" ? editingCustomer ? "Editar cliente" : "Novo cliente" : modal === "product" ? "Novo produto" : "Novo serviço"}</h2></div><button type="button" className="icon-button" aria-label="Fechar" disabled={saving} onClick={() => setModal(null)}><Icon name="close" /></button></div>
+        <div className="modal-heading"><div><span className="eyebrow">CADASTRO</span><h2>{modal === "customer" ? editingCustomer ? "Editar cliente" : "Novo cliente" : modal === "product" ? editingProduct ? "Editar produto" : "Novo produto" : "Novo serviço"}</h2></div><button type="button" className="icon-button" aria-label="Fechar" disabled={saving} onClick={() => setModal(null)}><Icon name="close" /></button></div>
         {modal === "customer" ? <>
           <input type="hidden" name="customer_type" value={customerDraft.customer_type} />
           <div className="customer-type-switch" role="group" aria-label="Tipo de pessoa">
@@ -1329,37 +1340,37 @@ function App() {
           <p className="field-hint">Clientes inativos não podem ser selecionados em novas vendas ou ordens de serviço.</p>
           <p className="fiscal-note">Revise os dados antes de emitir: exigências fiscais variam conforme a operação, a UF, o município e o emissor de notas.</p>
         </> : modal === "product" ? <>
-          <ProductImagePicker file={productImage} onChange={setProductImage} disabled={saving} />
+          {!editingProduct && (canEditProduct ? <ProductImagePicker file={productImage} onChange={setProductImage} disabled={saving} /> : <p className="field-hint">A imagem poderá ser adicionada por um gerente ou administrador após o cadastro.</p>)}
           <section className="form-section">
             <div className="form-section-heading"><h3>Identificação do produto</h3><span>Dados comerciais e de rastreio</span></div>
             <div className="customer-grid">
-              <label className="span-2">Nome do produto<input name="name" required maxLength={120} placeholder="Ex.: Película para iPhone 15" /></label>
-              <label>SKU<input name="sku" required maxLength={40} placeholder="PEL-IP15" /></label>
-              <label>Categoria<input name="category" required maxLength={60} placeholder="Acessórios" /></label>
-              <label>GTIN / EAN <span className="optional">(opcional)</span><input name="barcode" inputMode="numeric" maxLength={14} pattern="([0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14})" title="Use um GTIN de 8, 12, 13 ou 14 dígitos." placeholder="Código de barras" /></label>
-              <label>Marca <span className="optional">(opcional)</span><input name="brand" maxLength={80} placeholder="Marca do produto" /></label>
-              <label>Modelo <span className="optional">(opcional)</span><input name="model" maxLength={80} placeholder="Modelo ou referência" /></label>
+              <label className="span-2">Nome do produto<input name="name" required maxLength={120} defaultValue={editingProduct?.name ?? ""} placeholder="Ex.: Película para iPhone 15" /></label>
+              <label>SKU<input name="sku" required maxLength={40} defaultValue={editingProduct?.sku ?? ""} placeholder="PEL-IP15" /></label>
+              <label>Categoria<input name="category" required maxLength={60} defaultValue={editingProduct?.category ?? ""} placeholder="Acessórios" /></label>
+              <label>GTIN / EAN <span className="optional">(opcional)</span><input name="barcode" defaultValue={editingProduct?.barcode ?? ""} inputMode="numeric" maxLength={14} pattern="([0-9]{8}|[0-9]{12}|[0-9]{13}|[0-9]{14})" title="Use um GTIN de 8, 12, 13 ou 14 dígitos." placeholder="Código de barras" /></label>
+              <label>Marca <span className="optional">(opcional)</span><input name="brand" defaultValue={editingProduct?.brand ?? ""} maxLength={80} placeholder="Marca do produto" /></label>
+              <label>Modelo <span className="optional">(opcional)</span><input name="model" defaultValue={editingProduct?.model ?? ""} maxLength={80} placeholder="Modelo ou referência" /></label>
             </div>
           </section>
           <section className="form-section">
             <div className="form-section-heading"><h3>Estoque e comercial</h3><span>Unidades e valores do produto</span></div>
             <div className="customer-grid">
-              <label>Quantidade em estoque<input name="stock" type="number" required min="0" step="1" defaultValue="0" /></label>
-              <label>Estoque mínimo<input name="min_stock" type="number" required min="0" step="1" defaultValue="2" /></label>
-              <label>Unidade de venda<input name="unit" required maxLength={6} defaultValue="UN" placeholder="UN" /></label>
-              <label>Unidade tributável<input name="tax_unit" required maxLength={6} defaultValue="UN" placeholder="UN" /></label>
-              <label>Conversão para unidade tributável<input name="tax_conversion_factor" type="number" required min="0.000001" step="0.000001" defaultValue="1" /></label>
-              <label>Custo de aquisição (R$)<input name="cost_price" type="number" required min="0" step="0.01" defaultValue="0" /></label>
-              <label>Preço de venda (R$)<input name="sale_price" type="number" required min="0" step="0.01" placeholder="0,00" /></label>
+              {editingProduct ? <p className="field-hint">Quantidade atual: {editingProduct.stock} {editingProduct.unit}. Alterada pelas movimentações de compras, vendas e OS.</p> : <label>Quantidade em estoque<input name="stock" type="number" required min="0" step="1" defaultValue="0" /></label>}
+              <label>Estoque mínimo<input name="min_stock" type="number" required min="0" step="1" defaultValue={editingProduct?.min_stock ?? 2} /></label>
+              <label>Unidade de venda<input name="unit" required maxLength={6} defaultValue={editingProduct?.unit ?? "UN"} placeholder="UN" /></label>
+              <label>Unidade tributável<input name="tax_unit" required maxLength={6} defaultValue={editingProduct?.tax_unit ?? "UN"} placeholder="UN" /></label>
+              <label>Conversão para unidade tributável<input name="tax_conversion_factor" type="number" required min="0.000001" step="0.000001" defaultValue={editingProduct?.tax_conversion_factor ?? 1} /></label>
+              <label>Custo de aquisição (R$)<input name="cost_price" type="number" required min="0" step="0.01" defaultValue={editingProduct?.cost_price ?? 0} /></label>
+              <label>Preço de venda (R$)<input name="sale_price" type="number" required min="0" step="0.01" defaultValue={editingProduct?.sale_price ?? ""} placeholder="0,00" /></label>
             </div>
           </section>
           <section className="form-section">
             <div className="form-section-heading"><h3>Classificação fiscal atual</h3><span>Preencha conforme orientação contábil</span></div>
             <div className="customer-grid">
-              <label>NCM <span className="optional">(8 dígitos)</span><input name="ncm" inputMode="numeric" maxLength={8} pattern="[0-9]{8}" title="O NCM deve conter 8 dígitos numéricos." placeholder="00000000" /></label>
-              <label>CEST <span className="optional">(7 dígitos, se aplicável)</span><input name="cest" inputMode="numeric" maxLength={7} pattern="[0-9]{7}" title="O CEST deve conter 7 dígitos numéricos." placeholder="0000000" /></label>
+              <label>NCM <span className="optional">(8 dígitos)</span><input name="ncm" defaultValue={editingProduct?.ncm ?? ""} inputMode="numeric" maxLength={8} pattern="[0-9]{8}" title="O NCM deve conter 8 dígitos numéricos." placeholder="00000000" /></label>
+              <label>CEST <span className="optional">(7 dígitos, se aplicável)</span><input name="cest" defaultValue={editingProduct?.cest ?? ""} inputMode="numeric" maxLength={7} pattern="[0-9]{7}" title="O CEST deve conter 7 dígitos numéricos." placeholder="0000000" /></label>
               <label>Origem da mercadoria
-                <select name="icms_origin" defaultValue="">
+                <select name="icms_origin" defaultValue={editingProduct?.icms_origin ?? ""}>
                   <option value="">Não informada</option>
                   <option value="0">0 — Nacional</option>
                   <option value="1">1 — Importação direta</option>
@@ -1372,18 +1383,18 @@ function App() {
                   <option value="8">8 — Nacional com conteúdo de importação acima de 70%</option>
                 </select>
               </label>
-              <label>CST do ICMS <span className="optional">(2 dígitos)</span><input name="icms_cst" inputMode="numeric" maxLength={2} pattern="[0-9]{2}" title="O CST do ICMS deve conter 2 dígitos." placeholder="00" /></label>
-              <label>CSOSN <span className="optional">(3 dígitos, Simples Nacional)</span><input name="icms_csosn" inputMode="numeric" maxLength={3} pattern="[0-9]{3}" title="O CSOSN deve conter 3 dígitos." placeholder="102" /></label>
-              <label>CST do IPI <span className="optional">(2 dígitos)</span><input name="ipi_cst" inputMode="numeric" maxLength={2} pattern="[0-9]{2}" title="O CST do IPI deve conter 2 dígitos." placeholder="50" /></label>
-              <label>CST do PIS <span className="optional">(2 dígitos)</span><input name="pis_cst" inputMode="numeric" maxLength={2} pattern="[0-9]{2}" title="O CST do PIS deve conter 2 dígitos." placeholder="01" /></label>
-              <label>CST do COFINS <span className="optional">(2 dígitos)</span><input name="cofins_cst" inputMode="numeric" maxLength={2} pattern="[0-9]{2}" title="O CST do COFINS deve conter 2 dígitos." placeholder="01" /></label>
+              <label>CST do ICMS <span className="optional">(2 dígitos)</span><input name="icms_cst" defaultValue={editingProduct?.icms_cst ?? ""} inputMode="numeric" maxLength={2} pattern="[0-9]{2}" title="O CST do ICMS deve conter 2 dígitos." placeholder="00" /></label>
+              <label>CSOSN <span className="optional">(3 dígitos, Simples Nacional)</span><input name="icms_csosn" defaultValue={editingProduct?.icms_csosn ?? ""} inputMode="numeric" maxLength={3} pattern="[0-9]{3}" title="O CSOSN deve conter 3 dígitos." placeholder="102" /></label>
+              <label>CST do IPI <span className="optional">(2 dígitos)</span><input name="ipi_cst" defaultValue={editingProduct?.ipi_cst ?? ""} inputMode="numeric" maxLength={2} pattern="[0-9]{2}" title="O CST do IPI deve conter 2 dígitos." placeholder="50" /></label>
+              <label>CST do PIS <span className="optional">(2 dígitos)</span><input name="pis_cst" defaultValue={editingProduct?.pis_cst ?? ""} inputMode="numeric" maxLength={2} pattern="[0-9]{2}" title="O CST do PIS deve conter 2 dígitos." placeholder="01" /></label>
+              <label>CST do COFINS <span className="optional">(2 dígitos)</span><input name="cofins_cst" defaultValue={editingProduct?.cofins_cst ?? ""} inputMode="numeric" maxLength={2} pattern="[0-9]{2}" title="O CST do COFINS deve conter 2 dígitos." placeholder="01" /></label>
             </div>
           </section>
           <section className="form-section">
             <div className="form-section-heading"><h3>Reforma Tributária — IBS e CBS</h3><span>Classificação, sem alíquotas predefinidas</span></div>
             <div className="customer-grid">
-              <label>CST do IBS/CBS <span className="optional">(3 dígitos)</span><input name="ibs_cbs_cst" inputMode="numeric" maxLength={3} pattern="[0-9]{3}" title="O CST do IBS/CBS deve conter 3 dígitos." placeholder="000" /></label>
-              <label>cClassTrib <span className="optional">(6 dígitos)</span><input name="cclasstrib" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" title="O cClassTrib deve conter 6 dígitos." placeholder="000000" /></label>
+              <label>CST do IBS/CBS <span className="optional">(3 dígitos)</span><input name="ibs_cbs_cst" defaultValue={editingProduct?.ibs_cbs_cst ?? ""} inputMode="numeric" maxLength={3} pattern="[0-9]{3}" title="O CST do IBS/CBS deve conter 3 dígitos." placeholder="000" /></label>
+              <label>cClassTrib <span className="optional">(6 dígitos)</span><input name="cclasstrib" defaultValue={editingProduct?.cclasstrib ?? ""} inputMode="numeric" maxLength={6} pattern="[0-9]{6}" title="O cClassTrib deve conter 6 dígitos." placeholder="000000" /></label>
             </div>
             <span className="field-hint">Confira a tabela oficial vigente de <a href="https://dfe-portal.svrs.rs.gov.br/Cff/ClassificacaoTributaria" target="_blank" rel="noreferrer">CST e classificação tributária</a> antes de preencher.</span>
           </section>
