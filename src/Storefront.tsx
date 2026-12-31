@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { useProductImageUrls } from "./ProductImages";
 import { whatsappNumber } from "./part-report";
 import "./storefront.css";
 
-type Settings = { catalog_visible: boolean; catalog_pix: number | null; catalog_installments: number };
+type Line = { id:string; color:string; size:number; qty:number };
 type Item = { id: string; name: string; category: string; brand: string | null; model: string | null;
+  colors:string[]; sizes:number[]; images:string[];
   card: number; pix: number; installments: number; available: boolean; image_path: string | null };
 type Catalog = { company: string | null; logo: string | null; phone: string | null; products: Item[] };
 const money = (cents: number) => (cents / 100).toLocaleString("pt-BR", {style:"currency", currency:"BRL"});
@@ -24,20 +25,6 @@ function cardTerms(item: Item) {
     : n + "× de " + money(base));
 }
 
-export function CatalogSettings({product}:{product: Settings | null}) {
-  const [visible,setVisible] = useState(product?.catalog_visible ?? false);
-  return <section className="form-section">
-    <label className="supplier-active"><input type="checkbox" name="catalog_visible" checked={visible}
-      onChange={e => setVisible(e.target.checked)} />Disponibilizar no catálogo online</label>
-    <div hidden={!visible}><div className="customer-grid">
-      <label>Preço no Pix (R$)<input name="catalog_pix" type="number" min="0.01" step="0.01"
-        defaultValue={product?.catalog_pix ?? ""} placeholder="Mesmo preço de venda" /></label>
-      <label>Parcelas no cartão<select name="catalog_installments" defaultValue={product?.catalog_installments ?? 1}>
-        {Array.from({length:24},(_,i)=><option key={i} value={i+1}>{i+1}×</option>)}
-      </select></label>
-    </div><p className="catalog-note">O total no cartão é o preço de venda. A foto e as condições ficam públicas. Sem estoque, o produto aparece como indisponível.</p></div>
-  </section>;
-}
 
 export function CatalogLink({count,supabase}:{count:number;supabase:SupabaseClient | null}) {
   const [phone,setPhone] = useState<string | undefined>();
@@ -70,13 +57,19 @@ export function Storefront({supabase}:{supabase: SupabaseClient}) {
   const [failed,setFailed] = useState(false);
   const [query,setQuery] = useState("");
   const [category,setCategory] = useState("");
-  const [cart,setCart] = useState<Record<string,number>>({});
+  const [cart,setCart] = useState<Line[]>([]);
+  const details = useRef<HTMLDialogElement>(null);
+  const [item,setItem] = useState<Item|null>(null);
+  const [photo,setPhoto] = useState(0);
+  const [color,setColor] = useState("");
+  const [size,setSize] = useState(0);
   const [warning,setWarning] = useState("");
   const [busy,setBusy] = useState(false);
   const [method,setMethod] = useState<"pix"|"card">("pix");
   const dialog = useRef<HTMLDialogElement>(null);
   const items = data?.products ?? empty;
-  const images = useProductImageUrls(supabase,items,!!data);
+  const imageRows = useMemo(()=>items.flatMap(p=>[p,...(p.images??[]).map(path=>({...p,image_path:path}))]),[items]);
+  const images = useProductImageUrls(supabase,imageRows,!!data);
   useEffect(() => {
     let active = true;
     void supabase.rpc("storefront_catalog").then(({data,error})=>{
@@ -88,22 +81,35 @@ export function Storefront({supabase}:{supabase: SupabaseClient}) {
   },[supabase]);
   if (!data) return <main className="store">{failed ? <>Não foi possível abrir o catálogo. <button onClick={()=>location.reload()}>Tentar novamente</button></> : "Carregando catálogo…"}</main>;
   const phone = whatsappNumber(data.phone ?? "");
-  const selected = items.filter(p=>cart[p.id]>0);
-  const count = selected.reduce((sum,p)=>sum+cart[p.id],0);
-  const total = selected.reduce((sum,p)=>sum+cents(p[method])*cart[p.id],0);
+  const selected=cart.flatMap((line,index)=>{
+    const p=items.find(x=>x.id===line.id);
+    return p ? [{...line,p,index}] : [];
+  });
+  const count=selected.reduce((sum,line)=>sum+line.qty,0);
+  const total=selected.reduce((sum,line)=>sum+cents(line.p[method])*line.qty,0);
   const visible = items.filter(p=>(!category || category===p.category) &&
     searchKey([p.name,p.brand,p.model,p.category].join(" ")).includes(searchKey(query.trim())));
-  function change(item:Item,delta:number) {
+  function paths(p:Item) {return [p.image_path,...(p.images??[])].filter((x):x is string=>!!x);}
+  function openItem(p:Item){
+    setItem(p);setPhoto(0);setColor("");setSize(0);
+    details.current?.showModal();
+    details.current?.scrollTo(0,0);
+  }
+  function add(p:Item,chosenColor="",chosenSize=0) {
     setWarning("");
-    setCart(prev=>({...prev,[item.id]:Math.max(0,(prev[item.id]||0)+delta)}));
+    setCart(prev=>{
+      const line=prev.find(x=>x.id===p.id && x.color===chosenColor && x.size===chosenSize);
+      return line ? prev.map(x=>x===line?{...x,qty:x.qty+1}:x) :
+        [...prev,{id:p.id,color:chosenColor,size:chosenSize,qty:1}];
+    });
+    details.current?.close();
+    dialog.current?.showModal();
   }
-  function quantity(item:Item) {
-    return <div className="store-qty">
-      <button disabled={busy} aria-label={"Diminuir "+item.name} onClick={()=>change(item,-1)}>−</button>
-      <strong>{cart[item.id]}</strong>
-      <button disabled={busy || !item.available} aria-label={"Aumentar "+item.name} onClick={()=>change(item,1)}>+</button>
-    </div>;
+  function change(index:number,delta:number){
+    setWarning("");
+    setCart(prev=>prev.map((x,i)=>i===index?{...x,qty:x.qty+delta}:x).filter(x=>x.qty>0));
   }
+  function variation(line:Line){return [line.color,line.size?line.size+" GB":""].filter(Boolean).join(" · ");}
   async function checkout() {
     if (!phone || !count || busy) return;
     setBusy(true);
@@ -112,25 +118,35 @@ export function Storefront({supabase}:{supabase: SupabaseClient}) {
       const {data:fresh,error} = await supabase.rpc("storefront_catalog");
       if (error || !fresh) throw Error();
       const latest = fresh as Catalog;
-      if (latest.phone !== data?.phone || selected.some(p=>{
+      const valid=cart.filter(line=>{
+        const p=latest.products.find(x=>x.id===line.id);
+        return p && (p.colors?.length?p.colors.includes(line.color):!line.color)
+          && (p.sizes?.length?p.sizes.includes(line.size):!line.size);
+      });
+      if (valid.length!==cart.length || latest.phone !== data?.phone || selected.some(({p})=>{
         const next = latest.products.find(x=>x.id===p.id);
-        return !next?.available || next.pix!==p.pix || next.card!==p.card || next.installments!==p.installments || next.name!==p.name;
+        return !next || next.pix!==p.pix || next.card!==p.card || next.installments!==p.installments ||
+          next.name!==p.name || next.available!==p.available;
       })) {
         setData(latest);
-        setWarning("O catálogo mudou. Confira novamente os produtos, preços e disponibilidade.");
+        setCart(valid);
+        setWarning("O catálogo mudou. Confira os valores e selecione novamente as opções removidas.");
         return;
       }
-      for (const item of selected) {
-        const check = await supabase.rpc("catalog_quantity_available",{product_id:item.id,quantity:cart[item.id]});
-        if (check.error) throw Error();
-        if (!check.data) { setWarning("Quantidade indisponível para "+item.name+". Reduza a quantidade ou remova o item."); return; }
+      const orders = new Set<string>();
+      for(const id of new Set(selected.map(x=>x.id))) {
+        const quantity=selected.reduce((n,x)=>x.id===id?n+x.qty:n,0);
+        const check=await supabase.rpc("catalog_is_preorder",{product_id:id,quantity});
+        if(check.error || check.data===null) throw Error();
+        if(check.data) orders.add(id);
       }
-      const message = ["Olá! Gostaria de confirmar este pedido:",...selected.map(p=>
-        cart[p.id]+" × "+[p.name,p.brand,p.model].filter(Boolean).join(" ")+" — "+money(cents(p[method])*cart[p.id])+
-        (method==="card" ? " ("+cardTerms(p)+" por unidade)" : "")),
+      const message = ["Olá! Gostaria de confirmar este pedido:",...selected.map(line=>
+        line.qty+" × "+[line.p.name,line.p.brand,line.p.model,variation(line)].filter(Boolean).join(" ")+
+        (orders.has(line.id)?" (sob encomenda)":"")+" — "+money(cents(line.p[method])*line.qty)+
+        (method==="card" ? " ("+cardTerms(line.p)+" por unidade)" : "")),
         "Total no "+(method==="pix"?"Pix":"cartão")+": "+money(total)].join("\n");
       window.location.assign("https://wa.me/"+phone+"?text="+encodeURIComponent(message));
-    } catch { setWarning("Não foi possível conferir o estoque. Tente novamente."); }
+    } catch { setWarning("Não foi possível conferir o pedido. Tente novamente."); }
     finally { setBusy(false); }
   }
   return <main className="store">
@@ -144,23 +160,53 @@ export function Storefront({supabase}:{supabase: SupabaseClient}) {
       <button key={c} aria-pressed={category===c} onClick={()=>setCategory(c)}>{c || "Todos"}</button>)}</nav>
     {!visible.length && <p>{items.length ? "Nenhum produto encontrado com esses filtros." : "Nenhum produto publicado no momento."}</p>}
     <div className="store-grid">{visible.map(p=>{
-      const url=p.image_path && images.urls[p.image_path];
+      const url=images.urls[paths(p)[0]];
+      const options=!!(p.colors?.length || p.sizes?.length);
       return <article key={p.id}>
-        <div className="store-image">{url ? <img loading="lazy" src={url} alt={p.name} /> : <span>{p.category || "Sem foto"}</span>}</div>
-        <small>{[p.brand,p.model].filter(Boolean).join(" · ") || p.category}</small>
-        <h2>{p.name}</h2>
+        <button type="button" className="store-open" onClick={()=>openItem(p)}>
+          <span className="store-image">{url ? <img loading="lazy" src={url} alt=""/> : <span>{p.category || "Sem foto"}</span>}</span>
+          <small>{[p.brand,p.model].filter(Boolean).join(" · ") || p.category}</small>
+          <strong>{p.name}</strong>
+          <span>Ver detalhes →</span>
+        </button>
+        {!p.available && <small className="store-order">Sob encomenda</small>}
         <div className="store-price"><strong>{money(cents(p.pix))}</strong> no Pix</div>
         <p>{cardTerms(p)}</p>
-        {!p.available ? <button disabled>Indisponível</button> : cart[p.id] ? quantity(p) :
-          <button className="store-primary" onClick={()=>change(p,1)}>Adicionar ao carrinho</button>}
+        <button className="store-primary" onClick={()=>options?openItem(p):add(p)}>{options?"Escolher opções":"Adicionar ao carrinho"}</button>
       </article>;
     })}</div>
+    <dialog ref={details} className="store-details" aria-label="Detalhes do produto">
+      {item && <>
+        <div className="store-row"><h2>{item.name}</h2><button aria-label="Fechar produto" onClick={()=>details.current?.close()}>×</button></div>
+        <p>{[item.category,item.brand,item.model].filter(Boolean).join(" · ")}</p>
+        {paths(item).length>0 && <>
+          <div className="store-image"><img alt={item.name} src={images.urls[paths(item)[photo]]}/></div>
+          {paths(item).length>1 && <div className="catalog-thumbs">{paths(item).map((path,i)=>
+            <button key={path} aria-label={"Foto "+(i+1)} aria-pressed={photo===i} onClick={()=>setPhoto(i)}><img alt="" src={images.urls[path]}/></button>)}</div>}
+        </>}
+        <div className="store-price"><strong>{money(cents(item.pix))}</strong> no Pix</div>
+        <p>{cardTerms(item)}</p>
+        {!item.available && <p className="store-order">Sob encomenda · confirme o prazo pelo WhatsApp.</p>}
+        {!!item.colors?.length && <fieldset><legend>Cor</legend><div className="catalog-pills">{item.colors.map(c=>
+          <button key={c} aria-pressed={color===c} onClick={()=>setColor(c)}>{c}</button>)}</div></fieldset>}
+        {!!item.sizes?.length && <fieldset><legend>Armazenamento</legend><div className="catalog-pills">{item.sizes.map(n=>
+          <button key={n} aria-pressed={size===n} onClick={()=>setSize(n)}>{n} GB</button>)}</div></fieldset>}
+        <button className="store-primary" disabled={!!item.colors?.length&&!color || !!item.sizes?.length&&!size} onClick={()=>add(item,color,size)}>Adicionar ao carrinho</button>
+      </>}
+    </dialog>
     <dialog ref={dialog} aria-label="Seu carrinho">
-      <div className="store-row"><h2>Seu carrinho</h2><button aria-label="Fechar" onClick={()=>dialog.current?.close()}>×</button></div>
+      <div className="store-row"><h2>Seu carrinho</h2><button disabled={busy} aria-label="Fechar" onClick={()=>dialog.current?.close()}>×</button></div>
       {!count && <p>Seu carrinho está vazio.</p>}
-      {selected.map(p=><div className="store-row" key={p.id}>
-        <div><strong>{p.name}</strong><p>{p.available ? money(cents(p[method])*cart[p.id]) : "Indisponível"}</p>
-          {method==="card" && <small>{cardTerms(p)} por unidade</small>}</div>{quantity(p)}
+      {selected.map(line=><div className="store-row" key={line.index}>
+        <div><strong>{line.p.name}</strong><p>{variation(line)}</p>
+          {!line.p.available && <small className="store-order">Sob encomenda</small>}
+          <p>{money(cents(line.p[method])*line.qty)}</p>
+          {method==="card" && <small>{cardTerms(line.p)} por unidade</small>}</div>
+        <div className="store-qty">
+          <button disabled={busy} aria-label={"Diminuir "+line.p.name} onClick={()=>change(line.index,-1)}>−</button>
+          <strong>{line.qty}</strong>
+          <button disabled={busy} aria-label={"Aumentar "+line.p.name} onClick={()=>change(line.index,1)}>+</button>
+        </div>
       </div>)}
       {count>0 && <>
         <label>Pagamento<select value={method} disabled={busy} onChange={e=>setMethod(e.target.value as "pix"|"card")}>
@@ -168,7 +214,7 @@ export function Storefront({supabase}:{supabase: SupabaseClient}) {
         </select></label>
         <div className="store-row"><strong>Total</strong><strong>{money(total)}</strong></div>
         <p>O pedido será confirmado pela loja no WhatsApp. Nenhum pagamento é feito aqui.</p>
-        <button className="store-primary" disabled={!phone || busy || selected.some(p=>!p.available)} onClick={()=>void checkout()}>
+        <button className="store-primary" disabled={!phone || busy} onClick={()=>void checkout()}>
           {busy ? "Conferindo estoque…" : "Enviar pedido pelo WhatsApp"}</button>
         {!phone && <p role="alert">WhatsApp da loja indisponível.</p>}
       </>}

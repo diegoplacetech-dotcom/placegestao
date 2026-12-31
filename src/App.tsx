@@ -1,7 +1,8 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PurchaseProduct } from "./purchase";
 import { ProductPurchaseHistory } from "./ProductPurchaseHistory";
-import { CatalogLink, CatalogSettings, Storefront } from "./Storefront";
+import { CatalogLink, Storefront } from "./Storefront";
+import { CatalogEditor, saveGallery, type CatalogFields } from "./CatalogEditor";
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
 import { PublicWorkOrderTracking, WorkOrders } from "./WorkOrders";
 import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from "./CustomerDocument";
@@ -59,7 +60,7 @@ type CustomerDraft = {
   ibge_code: string;
 };
 type CnpjLookup = { status: "idle" | "loading" | "success" | "error"; message: string };
-type Product = {
+type Product = CatalogFields & {
   id: string;
   version: number;
   name: string;
@@ -69,9 +70,6 @@ type Product = {
   stock: number;
   min_stock: number;
   sale_price: number;
-  catalog_visible: boolean;
-  catalog_pix: number | null;
-  catalog_installments: number;
   cost_price: number;
   barcode: string | null;
   brand: string | null;
@@ -231,6 +229,7 @@ function ManagementApp() {
   const [modal, setModal] = useState<"customer" | "product" | "service" | null>(null);
   const [saving, setSaving] = useState(false);
   const [productImage, setProductImage] = useState<File | null>(null);
+  const galleryFiles = useRef<File[]>([]);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [imageProduct, setImageProduct] = useState<Product | null>(null);
   const [imageNotice, setImageNotice] = useState<{ message: string; warning: boolean } | null>(null);
@@ -932,6 +931,8 @@ function ManagementApp() {
           sale_price: Number(values.get("sale_price")),
           ...(canEditProduct && {
             catalog_visible: values.has("catalog_visible"),
+            catalog_colors: values.getAll("catalog_colors").map(String),
+            catalog_sizes: values.getAll("catalog_sizes").map(Number),
             catalog_pix: optionalValue("catalog_pix") ? Number(values.get("catalog_pix")) : null,
             catalog_installments: Number(values.get("catalog_installments") || 1),
           }),
@@ -971,6 +972,17 @@ function ManagementApp() {
       setError("O produto foi alterado ou removido, ou sua permissão mudou. Feche e atualize a lista antes de tentar novamente.");
     } else {
       let imageMessage = "";
+      if (modal === "product" && canEditProduct && result.data && "id" in result.data && typeof result.data.id === "string") {
+        const previous = editingProduct?.catalog_images ?? [];
+        const keep = values.getAll("catalog_images").map(String);
+        if (galleryFiles.current.length || keep.length !== previous.length) {
+          try {
+            await saveGallery(supabase,result.data.id,previous,keep,galleryFiles.current);
+          } catch (issue) {
+            imageMessage = "Produto salvo. " + (issue instanceof Error ? issue.message : "Confira a galeria do produto.");
+          }
+        }
+      }
       if (modal === "product" && productImage) {
         if (!result.data || typeof result.data !== "object" || !("id" in result.data) || typeof result.data.id !== "string") {
           imageMessage = "O produto foi cadastrado, mas não foi possível identificar seu cadastro para enviar a imagem.";
@@ -994,7 +1006,10 @@ function ManagementApp() {
       setModal(null);
       setProductImage(null);
       await loadData();
-      if (imageMessage) setError(imageMessage);
+      if (imageMessage) {
+        setError(imageMessage);
+        setImageNotice({warning:true,message:imageMessage});
+      }
     }
     setSaving(false);
   }
@@ -1504,7 +1519,7 @@ function ManagementApp() {
           <label className="customer-inactive"><input type="checkbox" checked={customerInactive} onChange={(event) => setCustomerInactive(event.target.checked)} /> Cliente inativo</label>
           <p className="field-hint">Clientes inativos não podem ser selecionados em novas vendas ou ordens de serviço.</p>
           <p className="fiscal-note">Revise os dados antes de emitir: exigências fiscais variam conforme a operação, a UF, o município e o emissor de notas.</p>
-        </> : modal === "product" ? <>
+        </> : modal === "product" ? <CatalogEditor client={supabase} product={editingProduct} products={products} files={galleryFiles} saving={saving} enabled={canEditProduct}>
           {!editingProduct && (canEditProduct ? <ProductImagePicker file={productImage} onChange={setProductImage} disabled={saving} /> : <p className="field-hint">A imagem poderá ser adicionada por um gerente ou administrador após o cadastro.</p>)}
           <section className="form-section">
             <div className="form-section-heading"><h3>Identificação do produto</h3><span>Dados comerciais e de rastreio</span></div>
@@ -1531,7 +1546,6 @@ function ManagementApp() {
               <label>Preço de venda (R$)<input name="sale_price" type="number" required min="0" step="0.01" defaultValue={editingProduct?.sale_price ?? ""} placeholder="0,00" /></label>
             </div>
           </section>
-          {canEditProduct && <CatalogSettings product={editingProduct} />}
           {editingProduct && <ProductPurchaseHistory key={editingProduct.id} supabase={supabase}
             productId={editingProduct.id} team={team} />}
           <section className="form-section">
@@ -1569,7 +1583,7 @@ function ManagementApp() {
             <span className="field-hint">Confira a tabela oficial vigente de <a href="https://dfe-portal.svrs.rs.gov.br/Cff/ClassificacaoTributaria" target="_blank" rel="noreferrer">CST e classificação tributária</a> antes de preencher.</span>
           </section>
           <p className="fiscal-note">Os códigos do produto não definem sozinhos a tributação: CFOP, alíquotas, cálculos e regras dependem do regime da empresa, UF, operação e modelo de documento. Este cadastro não emite nem transmite NF-e/NFC-e à SEFAZ; revise os dados com a contabilidade.</p>
-        </> : <>
+        </CatalogEditor> : <>
           <label>Nome do serviço<input name="name" required maxLength={120} placeholder="Ex.: Troca de tela" /></label>
           <label>Valor (R$)<input name="price" type="number" required min="0" step="0.01" placeholder="0,00" /></label>
         </>}

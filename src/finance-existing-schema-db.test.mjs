@@ -327,13 +327,19 @@ test("finance drafts preserve real sales and work-order migrations and their per
     await db.query("select set_config('test.user_id',$1,false)",[admin]);
     await db.exec("set role authenticated");
     const imagePath = product + "/" + crypto.randomUUID() + ".webp";
-    await db.query("update public.products set catalog_visible=true,catalog_pix=90,catalog_installments=3,image_path=$2 where id=$1",[product,imagePath]);
+    const galleryPath = product + "/" + crypto.randomUUID() + ".jpg";
+    await assert.rejects(db.query("update public.products set catalog_images=array[$1] where id=$2",[crypto.randomUUID()+"/"+crypto.randomUUID()+".jpg",product]),/galeria/);
+    await db.query("update public.products set catalog_visible=true,catalog_pix=90,catalog_installments=3,image_path=$2,catalog_images=array[$3],catalog_colors=array['Azul'],catalog_sizes=array[128,256] where id=$1",[product,imagePath,galleryPath]);
     await db.exec("reset role");
     await db.query("insert into storage.objects (bucket_id,name) values ('product-images',$1),('product-images','private.webp')",[imagePath]);
     await db.exec("grant usage on schema storage to anon; grant select on storage.objects to anon; set role anon");
     const catalog = async () => (await db.query("select public.storefront_catalog() as data")).rows[0].data.products;
     const listed = await catalog();
     assert.equal(listed.length,1);
+    assert.deepEqual(listed[0].images,[galleryPath]);
+    assert.deepEqual(listed[0].colors,["Azul"]);
+    assert.deepEqual(listed[0].sizes,[128,256]);
+    assert.equal((await db.query("select public.catalog_image_visible($1) as ok",[galleryPath])).rows[0].ok,true);
     assert.equal(listed[0].pix,90);
     assert.equal(listed[0].installments,3);
     assert.equal(listed[0].available,true);
@@ -345,11 +351,14 @@ test("finance drafts preserve real sales and work-order migrations and their per
     await db.query("update public.products set stock=0 where id=$1",[product]);
     await db.exec("set role anon");
     assert.equal((await catalog())[0].available,false);
-    assert.equal((await db.query("select public.catalog_quantity_available($1,1) as ok",[product])).rows[0].ok,false);
+    assert.equal((await db.query("select public.catalog_quantity_available($1,1) as ok",[product])).rows[0].ok,true);
+    assert.equal((await db.query("select public.catalog_is_preorder($1,1) as ok",[product])).rows[0].ok,true);
     await db.exec("reset role");
     await db.query("update public.products set catalog_visible=false where id=$1",[product]);
     await db.exec("set role anon");
     assert.deepEqual(await catalog(),[]);
+    assert.equal((await db.query("select public.catalog_image_visible($1) as ok",[galleryPath])).rows[0].ok,false);
+    assert.equal((await db.query("select public.catalog_is_preorder($1,1) as ok",[product])).rows[0].ok,null);
     assert.equal((await db.query("select name from storage.objects")).rows.length,0);
   } finally {
     await db.close();
