@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SupabaseClient } from "@supabase/supabase-js";
 import QRCode from "qrcode";
+import { defaultWorkOrderDeadline, localDateInputValue, normalizeWorkOrderDeadline } from "./work-order-deadline";
 import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from "./CustomerDocument";
 import { CustomerKind, hasValidCustomerDocument, normalizeTaxId } from "./customer-document";
 import { mergeWorkOrderBalances } from "./finance";
@@ -236,12 +237,6 @@ const durationLabel = (startedAt: string, finishedAt: string | null) => {
   const remainingMinutes = minutes % 60;
   return [days ? `${days}d` : "", hours ? `${hours}h` : "", `${remainingMinutes}min`].filter(Boolean).join(" ");
 };
-const localDateInputValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-function defaultWorkOrderDeadline(openedAt = new Date()) {
-  const due = new Date(openedAt);
-  due.setDate(due.getDate() + 3);
-  return `${localDateInputValue(due)}T${String(due.getHours()).padStart(2, "0")}:${String(due.getMinutes()).padStart(2, "0")}`;
-}
 
 const newDraft = (): CreateDraft => ({
   customer_id: "", device_type: "Celular", brand: "", model: "", color: "", imei: "", serial_number: "",
@@ -614,7 +609,7 @@ export function WorkOrders({
       model: draft.model.trim(),
       color: draft.color.trim(),
       internal_notes: imeiCheckNotes(draft.device_type, draft.imei, imeiCheck, draft.internal_notes),
-      due_at: draft.due_at ? new Date(draft.due_at).toISOString() : "",
+      due_at: draft.due_at ? new Date(normalizeWorkOrderDeadline(draft.due_at)).toISOString() : "",
       accessories: draft.accessories,
       physical_condition: draft.physical_condition,
       customer_authorizations: {
@@ -1497,7 +1492,12 @@ export function WorkOrders({
               </>}
               {createStep === 2 && <>
               <label>Prioridade<select value={draft.priority} onChange={(event) => setDraft({ ...draft, priority: event.target.value as Priority })}>{Object.entries(priorityNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-              <label>Prazo previsto<input type="datetime-local" value={draft.due_at} onChange={(event) => setDraft({ ...draft, due_at: event.target.value })} /></label>
+              <label>Prazo previsto
+                <input type="datetime-local" value={draft.due_at}
+                  onChange={(event) => setDraft({ ...draft, due_at: event.target.value })}
+                  onBlur={() => setDraft(current => ({ ...current, due_at: normalizeWorkOrderDeadline(current.due_at) }))} />
+                <span className="field-hint">Segunda a sexta, das 09:00 às 18:00. Fora desse horário, o prazo passa para a próxima abertura.</span>
+              </label>
               <label>Técnico responsável<select value={draft.technician_id} onChange={(event) => setDraft({ ...draft, technician_id: event.target.value })}><option value="">Atribuir depois</option>{team.filter((member) => ["technician", "admin", "manager"].includes(member.role)).map((member) => <option value={member.id} key={member.id}>{member.full_name}</option>)}</select></label>
               <label className="span-all">Descrição detalhada do defeito informado<textarea required maxLength={4000} placeholder="Descreva o problema, quando começou e em quais condições acontece." value={draft.reported_issue} onChange={(event) => setDraft({ ...draft, reported_issue: event.target.value })} /></label>
               <label className="span-all">Observações internas<textarea value={draft.internal_notes} onChange={(event) => setDraft({ ...draft, internal_notes: event.target.value })} /></label>
