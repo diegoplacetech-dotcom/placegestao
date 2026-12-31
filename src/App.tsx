@@ -3,6 +3,7 @@ import type { PurchaseProduct } from "./purchase";
 import { ProductPurchaseHistory } from "./ProductPurchaseHistory";
 import { CatalogLink, Storefront } from "./Storefront";
 import { CatalogEditor, saveGallery, type CatalogFields } from "./CatalogEditor";
+import { readVariants, priceIssue } from "./catalog-prices";
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
 import { PublicWorkOrderTracking, WorkOrders } from "./WorkOrders";
 import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from "./CustomerDocument";
@@ -855,6 +856,7 @@ function ManagementApp() {
     event.preventDefault();
     if (!supabase || !modal || saving) return;
     const values = new FormData(event.currentTarget);
+    const variants = readVariants(values);
     const customerType = values.get("customer_type") === "company" ? "company" : "individual";
     const taxId = normalizeTaxId(String(values.get("tax_id") ?? ""), customerType);
     if (modal === "customer" && customerType === "company" && !isValidCnpj(taxId)) {
@@ -880,7 +882,9 @@ function ManagementApp() {
       ["cClassTrib", optionalValue("cclasstrib"), /^\d{6}$/],
     ] as const;
     if (modal === "product") {
-      if (values.has("catalog_visible") && (Number(values.get("sale_price")) < Number(values.get("catalog_installments")) / 100 ||
+      const pricingError = priceIssue(variants,Number(values.get("catalog_installments")));
+      if (pricingError) { setError(pricingError); return; }
+      if (!variants.length && values.has("catalog_visible") && (Number(values.get("sale_price")) < Number(values.get("catalog_installments")) / 100 ||
           Number(values.get("catalog_pix")) > Number(values.get("sale_price")))) {
         setError("Confira o preço de venda. Cada parcela deve ter pelo menos R$ 0,01 e o Pix não pode superar o valor no cartão.");
         return;
@@ -931,6 +935,7 @@ function ManagementApp() {
           sale_price: Number(values.get("sale_price")),
           ...(canEditProduct && {
             catalog_visible: values.has("catalog_visible"),
+            catalog_variants: variants,
             catalog_colors: values.getAll("catalog_colors").map(String),
             catalog_sizes: values.getAll("catalog_sizes").map(Number),
             catalog_pix: optionalValue("catalog_pix") ? Number(values.get("catalog_pix")) : null,

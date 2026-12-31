@@ -348,6 +348,16 @@ test("finance drafts preserve real sales and work-order migrations and their per
     await assert.rejects(db.query("select * from public.products"),/permission denied/);
     assert.deepEqual((await db.query("select name from storage.objects")).rows,[{name:imagePath}]);
     await db.exec("reset role");
+    const prices=[{color:"Azul",size:128,pix:90,card:100},{color:"Azul",size:256,pix:120,card:135}];
+    const priceUpdate = rows => db.query("update public.products set catalog_variants=$2 where id=$1",[product,JSON.stringify(rows)]);
+    await db.exec("set role authenticated");
+    await assert.rejects(priceUpdate([prices[0],prices[0]]),/repetida/);
+    await assert.rejects(priceUpdate([{...prices[0],color:"Verde"}]),/inválida/);
+    await assert.rejects(priceUpdate([{...prices[0],pix:110}]),/preços/);
+    await priceUpdate(prices);
+    await db.exec("reset role; set role anon");
+    assert.deepEqual((await catalog())[0].variants,prices);
+    await db.exec("reset role");
     await db.query("update public.products set stock=0 where id=$1",[product]);
     await db.exec("set role anon");
     assert.equal((await catalog())[0].available,false);

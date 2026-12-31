@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { selectedPrice, type Variant } from "./catalog-prices";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { useProductImageUrls } from "./ProductImages";
 import { whatsappNumber } from "./part-report";
@@ -6,6 +7,7 @@ import "./storefront.css";
 
 type Line = { id:string; color:string; size:number; qty:number };
 type Item = { id: string; name: string; category: string; brand: string | null; model: string | null;
+  variants?:Variant[];
   colors:string[]; sizes:number[]; images:string[];
   card: number; pix: number; installments: number; available: boolean; image_path: string | null };
 type Catalog = { company: string | null; logo: string | null; phone: string | null; products: Item[] };
@@ -81,8 +83,13 @@ export function Storefront({supabase}:{supabase: SupabaseClient}) {
   },[supabase]);
   if (!data) return <main className="store">{failed ? <>Não foi possível abrir o catálogo. <button onClick={()=>location.reload()}>Tentar novamente</button></> : "Carregando catálogo…"}</main>;
   const phone = whatsappNumber(data.phone ?? "");
+  const price=item && selectedPrice(item,color,size);
+  const choices=item?.variants??[];
+  const sizes=choices.length ? [...new Set(choices.map(v=>v.size).filter(Boolean))].sort((a,b)=>a-b) : item?.sizes??[];
+  const colors=choices.length ? [...new Set(choices.filter(v=>!size||v.size===size).map(v=>v.color).filter(Boolean))] : item?.colors??[];
   const selected=cart.flatMap((line,index)=>{
-    const p=items.find(x=>x.id===line.id);
+    const product=items.find(x=>x.id===line.id);
+    const p=product && selectedPrice(product,line.color,line.size);
     return p ? [{...line,p,index}] : [];
   });
   const count=selected.reduce((sum,line)=>sum+line.qty,0);
@@ -120,11 +127,11 @@ export function Storefront({supabase}:{supabase: SupabaseClient}) {
       const latest = fresh as Catalog;
       const valid=cart.filter(line=>{
         const p=latest.products.find(x=>x.id===line.id);
-        return p && (p.colors?.length?p.colors.includes(line.color):!line.color)
-          && (p.sizes?.length?p.sizes.includes(line.size):!line.size);
+        return p && selectedPrice(p,line.color,line.size);
       });
-      if (valid.length!==cart.length || latest.phone !== data?.phone || selected.some(({p})=>{
-        const next = latest.products.find(x=>x.id===p.id);
+      if (valid.length!==cart.length || latest.phone !== data?.phone || selected.some(({p,color,size})=>{
+        const product=latest.products.find(x=>x.id===p.id);
+        const next=product && selectedPrice(product,color,size);
         return !next || next.pix!==p.pix || next.card!==p.card || next.installments!==p.installments ||
           next.name!==p.name || next.available!==p.available;
       })) {
@@ -170,8 +177,13 @@ export function Storefront({supabase}:{supabase: SupabaseClient}) {
           <span>Ver detalhes →</span>
         </button>
         {!p.available && <small className="store-order">Sob encomenda</small>}
-        <div className="store-price"><strong>{money(cents(p.pix))}</strong> no Pix</div>
-        <p>{cardTerms(p)}</p>
+        {p.variants?.length ? <>
+          <div className="store-price">A partir de <strong>{money(Math.min(...p.variants.map(v=>cents(v.pix))))}</strong> no Pix</div>
+          <p>Consulte as condições de cada opção</p>
+        </> : <>
+          <div className="store-price"><strong>{money(cents(p.pix))}</strong> no Pix</div>
+          <p>{cardTerms(p)}</p>
+        </>}
         <button className="store-primary" onClick={()=>options?openItem(p):add(p)}>{options?"Escolher opções":"Adicionar ao carrinho"}</button>
       </article>;
     })}</div>
@@ -184,14 +196,19 @@ export function Storefront({supabase}:{supabase: SupabaseClient}) {
           {paths(item).length>1 && <div className="catalog-thumbs">{paths(item).map((path,i)=>
             <button key={path} aria-label={"Foto "+(i+1)} aria-pressed={photo===i} onClick={()=>setPhoto(i)}><img alt="" src={images.urls[path]}/></button>)}</div>}
         </>}
-        <div className="store-price"><strong>{money(cents(item.pix))}</strong> no Pix</div>
-        <p>{cardTerms(item)}</p>
         {!item.available && <p className="store-order">Sob encomenda · confirme o prazo pelo WhatsApp.</p>}
-        {!!item.colors?.length && <fieldset><legend>Cor</legend><div className="catalog-pills">{item.colors.map(c=>
-          <button key={c} aria-pressed={color===c} onClick={()=>setColor(c)}>{c}</button>)}</div></fieldset>}
-        {!!item.sizes?.length && <fieldset><legend>Armazenamento</legend><div className="catalog-pills">{item.sizes.map(n=>
-          <button key={n} aria-pressed={size===n} onClick={()=>setSize(n)}>{n} GB</button>)}</div></fieldset>}
-        <button className="store-primary" disabled={!!item.colors?.length&&!color || !!item.sizes?.length&&!size} onClick={()=>add(item,color,size)}>Adicionar ao carrinho</button>
+        {sizes.length>0 && <fieldset><legend>Armazenamento</legend><div className="catalog-pills">{sizes.map(n=>
+          <button key={n} aria-pressed={size===n} onClick={()=>{
+            setSize(n);
+            if(choices.length && !choices.some(v=>v.size===n && v.color===color)) setColor("");
+          }}>{n} GB</button>)}</div></fieldset>}
+        {colors.length>0 && <fieldset><legend>Cor</legend><div className="catalog-pills">{colors.map(c=>
+          <button key={c} disabled={!!choices.length && !!sizes.length && !size} aria-pressed={color===c} onClick={()=>setColor(c)}>{c}</button>)}</div></fieldset>}
+        <div aria-live="polite">{price || !choices.length ? <>
+          <div className="store-price"><strong>{money(cents((price??item).pix))}</strong> à vista no Pix</div>
+          <p>{cardTerms(price??item)}</p>
+        </> : <p>{sizes.length && !size ? "Selecione o armazenamento para ver os preços." : "Selecione a cor para ver os preços."}</p>}</div>
+        <button className="store-primary" disabled={!price} onClick={()=>add(item,color,size)}>Adicionar ao carrinho</button>
       </>}
     </dialog>
     <dialog ref={dialog} aria-label="Seu carrinho">
