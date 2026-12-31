@@ -266,6 +266,21 @@ test("finance drafts preserve real sales and work-order migrations and their per
     await processReturns([unused],"cancel");
     assert.equal((await db.query("select return_reserved as n from public.products where id=$1",[product])).rows[0].n,0);
 
+    // A single OS part uses the same invoice RPC as a batch.
+    await record("adjustment",null,12);
+    const singleId = crypto.randomUUID();
+    const singleInvoice = { ...invoice, p_request_id:singleId, p_invoice_number:"25", invoice_total:"4.00",
+      p_items:[{...invoice.p_items[1],previous:1}] };
+    const receiveOne = () => db.query("select public.confirm_part_invoice($1,$2,$3)",
+      [singleId,JSON.stringify(singleInvoice),JSON.stringify({...payment,freight:"0",supplier_credit:"6",
+        installments:[{amount:"4",due_date:"2027-02-01"}]})]);
+    await receiveOne();
+    await receiveOne();
+    assert.equal(await balance(),6);
+    assert.equal(await stock(),before+1);
+    assert.equal((await db.query(`select sum(e.amount)::int as amount from public.finance_entries e
+      join public.purchase_receipts r on r.id=e.source_id where r.request_id=$1`,[singleId])).rows[0].amount,4);
+
     const prepaid = crypto.randomUUID();
     await db.exec("reset role");
     await db.query("select set_config('test.user_id',$1,false)", [admin]);

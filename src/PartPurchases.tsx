@@ -25,6 +25,7 @@ export type QueueRow = RequestedPart & { work_orders: { os_number: number; custo
 
 export function PartAction({ part, supabase, products, canPay, refresh, os }: Props & { part: RequestedPart; os: number }) {
   const [open, setOpen] = useState(false);
+  const [invoice, setInvoice] = useState<QueueRow[] | null>(null);
   const [product, setProduct] = useState(part.product_id ?? "");
   const [supplier, setSupplier] = useState(part.supplier);
   const [quantity, setQuantity] = useState("");
@@ -49,6 +50,17 @@ export function PartAction({ part, supabase, products, canPay, refresh, os }: Pr
     setError("");
     setOpen(true);
   }
+  if (invoice) return createPortal(
+    <div className="modal-backdrop part-dialog" onClick={(event) => event.stopPropagation()} onSubmit={(event) => event.stopPropagation()}>
+      <div className="part-invoice-dialog" role="dialog" aria-modal="true" aria-label="Nota de peça da OS">
+        <Purchases supabase={supabase} financePreview canConfirmManual={canPay} batch={invoice}
+          refreshAppData={refresh} onExit={async (confirmed) => {
+            setInvoice(null);
+            setOpen(!confirmed);
+            if (confirmed) await refresh();
+          }} />
+      </div>
+    </div>, document.body);
   async function confirm() {
     if (busy || !product) return;
     setBusy(true);
@@ -93,6 +105,14 @@ export function PartAction({ part, supabase, products, canPay, refresh, os }: Pr
           <p className="field-hint">O pedido ficará em “A conferir”. O saldo de estoque só aumenta quando a entrega for confirmada.</p>
         </> : <>
           <p className="field-hint">Fornecedor {part.supplier || "não informado"} · Custo previsto por unidade {financeMoney(part.unit_cost)}</p>
+          {canPay && part.product_id && <>
+            <button type="button" className="button primary" disabled={busy}
+              onClick={() => setInvoice([{ ...part, work_orders: { os_number: os, customer_name: "" } }])}>
+              Conferir nota e usar crédito do fornecedor
+            </button>
+            <p className="field-hint">Selecione o fornecedor na nota para consultar o saldo e aplicar o abatimento. Para várias peças da mesma nota, selecione todas em A conferir.</p>
+            <strong>Entrada rápida sem crédito</strong>
+          </>}
           <label>Quantidade recebida agora<input type="number" min="1" max={balance} step="1" required value={quantity}
             onChange={(e) => { setQuantity(e.target.value); setChecked(false); }} /></label>
           <label>Valor total desta entrega (R$)<input required inputMode="decimal" placeholder="0,00" value={amount}

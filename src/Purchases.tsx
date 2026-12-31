@@ -429,6 +429,10 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
   if (creditBalance && form && (step === 2 || step === 3)) {
     try {
       suggestion = Math.min(creditBalance, Math.max(0,beforeCredit(form)));
+      if (batch && invoiceTotal.trim()) {
+        const difference = beforeCredit(form) - parseMoney(invoiceTotal);
+        if (difference > 0) suggestion = Math.min(suggestion, difference);
+      }
       remainingCredit = financeMoney((creditBalance - parseMoney(credit))/100);
     } catch { /* Valores em edição. */ }
   }
@@ -437,11 +441,13 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
     <label>Desconto comercial sem crédito (R$)<input inputMode="decimal" value={discount} onChange={(event) => setDiscount(event.target.value)} /></label>
     <label>Outros acréscimos (R$)<input inputMode="decimal" value={extra} onChange={(event) => setExtra(event.target.value)} /></label>
     {creditError ? <p>Saldo indisponível. <button type="button" className="text-button" onClick={()=>setCreditRefresh(creditRefresh+1)}>Consultar novamente</button></p> :
+      supplierId && creditBalance === null ? <p>Consultando crédito do fornecedor…</p> :
+      supplierId && creditBalance === 0 ? <p>Sem crédito disponível para este fornecedor. <button type="button" className="text-button" onClick={() => setCreditRefresh(creditRefresh + 1)}>Atualizar saldo</button></p> :
       !!creditBalance && <div className="form-section span-2">
         <strong>Crédito disponível: {financeMoney(creditBalance/100)}</strong>
-        <label>Crédito já descontado na nota (R$)<input inputMode="decimal" value={credit} onChange={(e)=>setCredit(e.target.value)} /></label>
+        <label>Crédito do fornecedor a abater (R$)<input inputMode="decimal" value={credit} onChange={(e)=>{ setCredit(e.target.value); setInstallments([]); }} /></label>
         <div className="purchase-actions"><button type="button" className="text-button" disabled={!suggestion}
-          onClick={()=>setCredit((suggestion/100).toFixed(2).replace(".",","))}>Usar {financeMoney(suggestion/100)}</button>
+          onClick={() => { setCredit((suggestion/100).toFixed(2).replace(".",",")); setInstallments([]); }}>Usar crédito de {financeMoney(suggestion/100)}</button>
           {remainingCredit && <span>Saldo após a compra: {remainingCredit}</span>}</div>
         <p className="field-hint">Informe os itens antes do abatimento. Não repita esse crédito no desconto comercial.</p>
       </div>}
@@ -479,6 +485,9 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
           : suppliers.some((supplier) => supplier.tax_id === form.supplier_document)
             ? "Fornecedor associado pelo CPF/CNPJ do XML. Confira se o cadastro está ativo."
             : "Se o CPF/CNPJ for válido, nome e documento serão cadastrados automaticamente ao confirmar a entrada. Complete os demais dados em Fornecedores."}</p>
+          {manualWizard && supplierId && <p role="status">{creditError ? "Não foi possível consultar o crédito." :
+            creditBalance === null ? "Consultando saldo…" :
+            `Crédito disponível de ${financeMoney(creditBalance / 100)}. ${creditBalance > 0 ? (batch ? "Aplique na conferência da nota, na etapa 2." : "Aplique no pagamento, na etapa 3.") : ""}`}</p>}
         </>}
         {batch && step === 2 && <div className="form-section">
           <h3>Conferência da nota {form.invoice_number} · {form.supplier_name}</h3>
@@ -545,7 +554,11 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
           <div className="form-section-heading"><h3>Pagamento da compra</h3></div>
           <p>Subtotal dos itens: <strong>{financeMoney(purchaseItemsTotalCents(form.items) / 100)}</strong></p>
           <div className="customer-grid">
-            {!batch && adjustments}
+            {batch ? <div className="span-2">
+              <strong>Crédito aplicado {financeMoney(parseMoney(credit)/100)}</strong>
+              <button type="button" className="text-button" disabled={saving || Boolean(pendingPayload.current)}
+                onClick={() => setStep(2)}>Conferir nota e ajustar crédito</button>
+            </div> : adjustments}
             {covered ? <p>Nota integralmente compensada pelo crédito. Nenhuma conta a pagar será criada.</p> : <>
             <label>Condição de pagamento<select value={mode} onChange={(event) => {
               setMode(event.target.value === "cash" ? "cash" : "installments"); setInstallments([]);

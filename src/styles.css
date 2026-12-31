@@ -136,6 +136,7 @@ td strong{color:#393e50;font-size:11px;font-weight:600}
 .part-report .purchase-actions{justify-content:space-between}
 .part-list{max-height:360px;overflow:auto}
 .part-dialog{white-space:normal;text-align:left;font-size:13px;color:#34384d}
+.part-invoice-dialog{width:min(100%,1050px);max-height:calc(100dvh - 36px);overflow:auto;background:#f6f7fb;border-radius:12px;padding:16px}
 .part-dialog .modal-card .part-check{display:flex;align-items:center;gap:8px}
 .part-dialog .modal-card .part-check input{width:16px;height:16px;flex:none}
 .company-logo{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:16px;border:1px solid #e7e9ef;border-radius:10px}
