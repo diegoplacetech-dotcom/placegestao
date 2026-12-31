@@ -1240,7 +1240,9 @@ function App() {
           {page === "NFC-e" && salesCheckout("nfce")}
           {page === "NF-e" && <NfeDrafts supabase={supabase} customers={customers} products={products} />}
           {page === "Fornecedores" && <Suppliers supabase={supabase} />}
-          {page === "Compras" && <Purchases supabase={supabase} refreshAppData={loadData} />}
+          {page === "Compras" && <Purchases supabase={supabase} refreshAppData={loadData}
+            financePreview={import.meta.env.VITE_FINANCE_DRAFT === "true"}
+            canConfirmManual={["admin", "manager", "finance"].includes(financeRole)} />}
           {page === "Financeiro" && financeEnabled && <Finance supabase={supabase} userId={session.user.id} role={financeRole} refreshAppData={() => loadData(true)} />}
           {page === "Configurações" && <>
             <CompanySettings supabase={supabase} canEdit={canEditProduct} />

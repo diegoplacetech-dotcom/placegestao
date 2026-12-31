@@ -5,7 +5,18 @@ import ts from "typescript";
 
 const source = await readFile(new URL("./purchase.ts", import.meta.url), "utf8");
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
-const { stockQuantity, suggestProduct } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString("base64")}`);
+const { stockQuantity, suggestProduct, purchaseItemsTotalCents } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString("base64")}`);
+
+test("purchase item totals use exact arithmetic and round only the final sum", () => {
+  assert.equal(purchaseItemsTotalCents([{ quantity: "1.25", unit_cost: "2.50" }]), 313);
+  assert.equal(purchaseItemsTotalCents([
+    { quantity: "1", unit_cost: "0.004" }, { quantity: "1", unit_cost: "0.004" },
+  ]), 1);
+  assert.equal(purchaseItemsTotalCents([{ quantity: "1", unit_cost: "0.0049" }]), 0);
+  assert.throws(() => purchaseItemsTotalCents([{ quantity: "0", unit_cost: "10" }]), /quantidade/i);
+  assert.throws(() => purchaseItemsTotalCents([{ quantity: "1e2", unit_cost: "10" }]), /quantidade/i);
+  assert.throws(() => purchaseItemsTotalCents([{ quantity: "999999", unit_cost: "9999999999" }]), /limite/i);
+});
 
 test("conversion must produce an exact, bounded integer quantity", () => {
   assert.equal(stockQuantity("1.2500", "4"), 5);

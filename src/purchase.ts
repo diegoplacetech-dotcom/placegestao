@@ -48,6 +48,26 @@ export function stockQuantity(quantity: string, factor: string): number | null {
   return Number(product / divisor);
 }
 
+export function purchaseItemsTotalCents(items: Array<Pick<PurchaseItem, "quantity" | "unit_cost">>): number {
+  if (!items.length || items.length > 200) throw new Error("Informe entre 1 e 200 itens.");
+  let total = 0n;
+  for (const item of items) {
+    if (!/^\d{1,6}(?:\.\d{1,4})?$/.test(item.quantity)
+      || !/^\d{1,10}(?:\.\d{1,10})?$/.test(item.unit_cost)) {
+      throw new Error("Confira a quantidade e o custo dos itens.");
+    }
+    const [quantity, quantityFraction = ""] = item.quantity.split(".");
+    const [cost, costFraction = ""] = item.unit_cost.split(".");
+    const quantityScaled = BigInt(quantity + quantityFraction.padEnd(4, "0"));
+    if (quantityScaled === 0n) throw new Error("A quantidade deve ser maior que zero.");
+    const costScaled = BigInt(cost + costFraction.padEnd(10, "0"));
+    total += quantityScaled * costScaled;
+  }
+  const cents = (total + 500000000000n) / 1000000000000n;
+  if (cents > 999999999999n) throw new Error("O valor da compra excede o limite financeiro.");
+  return Number(cents);
+}
+
 export function suggestProduct(item: Pick<PurchaseItem, "barcode" | "supplier_code">, products: PurchaseProduct[]): string {
   if (item.barcode && /^\d{8}$|^\d{12,14}$/.test(item.barcode)) {
     const matches = products.filter((product) => product.barcode === item.barcode);

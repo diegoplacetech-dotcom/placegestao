@@ -5,7 +5,17 @@ import ts from "typescript";
 
 const source = await readFile(new URL("./finance.ts", import.meta.url), "utf8");
 const javascript = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
-const { occurrenceDate, occurrenceDates, parseMoney, splitInstallments, allocateCostCenters, financeStatus, mergeWorkOrderBalances, mergeReceivableBalances } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString("base64")}`);
+const { occurrenceDate, occurrenceDates, parseMoney, installmentBalance, splitInstallments, allocateCostCenters, financeStatus, mergeWorkOrderBalances, mergeReceivableBalances } = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString("base64")}`);
+
+test("edited purchase installments track missing and excess cents", () => {
+  const parts = [{ amount: "3,33" }, { amount: "6.67" }];
+  assert.deepEqual(installmentBalance(1000, parts), { amounts: [333, 667], sum: 1000, remaining: 0 });
+  assert.equal(installmentBalance(1001, parts).remaining, 1);
+  assert.equal(installmentBalance(999, parts).remaining, -1);
+  for (const amount of ["", "0", "1,234"]) {
+    assert.throws(() => installmentBalance(1000, [parts[0], { amount }]), /Parcela 2/);
+  }
+});
 
 test("monthly and yearly occurrences preserve the original day when possible", () => {
   assert.deepEqual(occurrenceDates({ start: "2027-01-31", frequency: "monthly", through: "2027-05-31" }),

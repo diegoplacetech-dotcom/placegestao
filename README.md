@@ -59,11 +59,15 @@ A confirmação registra os itens e atualiza o estoque em uma transação, imped
 
 Para testar a lógica e a transação de compras em um banco isolado, execute `node --test src/purchase.test.mjs src/purchase-db.test.mjs`.
 
+Na prévia financeira (`VITE_FINANCE_DRAFT=true`), a entrada manual usa quatro etapas: fornecedor e nota, itens, pagamento e conferência. Administradores, gerentes e financeiro podem confirmar. O total soma os itens, arredondados ao final, mais frete e acréscimos, menos desconto. Pagamentos à vista são registrados como quitados; boletos geram parcelas mensais cujos valores e vencimentos podem ser alterados antes da confirmação. Compra, estoque e financeiro são confirmados juntos. A importação XML mantém o fluxo anterior.
+
+O script incremental `supabase/purchase_manual_finance.sql` depende do esquema financeiro e deve ser executado uma única vez. Após a atualização, o cliente precisa de `VITE_FINANCE_DRAFT=true` para registrar entradas manuais. Recarregue abas antigas antes de lançar compras. Na edição dos boletos, confira a soma e a diferença em relação ao total. Testes locais com `node --test src/purchase-manual-finance-db.test.mjs src/finance-existing-schema-db.test.mjs`.
+
 ## Financeiro — em desenvolvimento
 
 Existe uma interface experimental para contas a pagar e receber, recorrências, baixas, estornos, rateios e anexos. Ela fica oculta por padrão. A variável `VITE_FINANCE_DRAFT=true` deve ser usada apenas para desenvolvimento e homologação em ambiente isolado, com o esquema financeiro correspondente.
 
-Os arquivos `supabase/finance_*_draft.sql` ainda são rascunhos, não migrations prontas para produção. **Não os aplique ao banco de produção**: ainda é necessária a consolidação da migration e a homologação dos fluxos com o Supabase real. Operações financeiras não são excluídas fisicamente; contas manuais ou de compras podem ser canceladas após o estorno das baixas. O cancelamento da conta não altera a compra ou o estoque, e uma nova conta poderá ser criada após revisão explícita. É permitida apenas uma conta ativa por compra. Recorrências sem prazo exigem que o usuário solicite a geração até uma data.
+Os arquivos `supabase/finance_*_draft.sql` ainda são rascunhos, não migrations prontas para produção. **Não os aplique ao banco de produção**: ainda é necessária a consolidação da migration e a homologação dos fluxos com o Supabase real. Operações financeiras não são excluídas fisicamente; contas manuais ou de compras podem ser canceladas após o estorno das baixas. O cancelamento da conta não altera a compra ou o estoque, e uma nova conta poderá ser criada após revisão explícita se não houver contas ativas. No esquema financeiro original é permitida apenas uma conta ativa por compra; a prévia de compra manual permite parcelas distintas. Recorrências sem prazo exigem que o usuário solicite a geração até uma data.
 
 Se uma operação ficar sem confirmação de rede, a interface preserva a tentativa na sessão do navegador. Tente novamente ou confira o histórico antes de liberá-la, para evitar duplicidades. Os anexos ficam em um bucket privado; arquivos enviados cujo vínculo não seja concluído podem precisar de verificação administrativa posterior.
 
@@ -75,7 +79,7 @@ Os testes locais incluem `node --test src/finance.test.mjs src/finance-ui.test.m
 
 O arquivo `supabase/finance_preflight.sql` contém verificações somente de leitura e retorna contagens de possíveis bloqueios; resultados zerados não substituem a homologação. O arquivo `supabase/finance_candidate.sql` foi preparado para testes e reúne os rascunhos em uma única transação, fora do histórico formal de migrations. Cenários de concorrência também foram exercitados em PostgreSQL local isolado, mas não nos serviços reais do Supabase.
 
-No projeto de produção do Placetech Gestão, o candidato foi executado manualmente em 28/12/2026 e não deve ser reaplicado. A execução manual não registra uma versão no histórico de migrations do Supabase. O módulo continua sem homologação nos serviços reais, e a restauração do backup ainda não foi verificada.
+No projeto de produção do Placetech Gestão, o candidato foi executado manualmente em 28/12/2026 e não deve ser reaplicado. A execução manual não registra uma versão no histórico de migrations do Supabase. O módulo continua sem homologação nos serviços reais. Uma cópia local do banco de 31/12/2026 foi restaurada em PostgreSQL isolado, com conferência das tabelas e permissões principais; um papel do Supabase ausente precisou ser recriado sem login, sem comprovação de seus atributos e vínculos originais. A cópia não é criptografada e não inclui os arquivos do Storage, que existem no projeto. A recuperação completa ainda não foi comprovada.
 
 ## NF-e — rascunhos
 

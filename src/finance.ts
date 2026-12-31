@@ -135,6 +135,21 @@ export function mergeReceivableBalances<T extends { id: string }>(receivables: T
   });
 }
 
+export function installmentBalance(totalCents: number, parts: readonly { amount: string }[]) {
+  const amounts = parts.map(({ amount }, index) => {
+    let cents: number;
+    try {
+      cents = parseMoney(amount);
+    } catch {
+      throw new Error(`Parcela ${index + 1}: informe um valor válido com até duas casas decimais.`);
+    }
+    if (!cents) throw new Error(`Parcela ${index + 1}: o valor deve ser maior que zero.`);
+    return cents;
+  });
+  const sum = amounts.reduce((acc, cents) => acc + cents, 0);
+  return { amounts, sum, remaining: totalCents - sum };
+}
+
 export function splitInstallments(totalCents: number, count: number): number[] {
   if (!Number.isSafeInteger(totalCents) || totalCents < 1
     || !Number.isInteger(count) || count < 1 || count > 600 || totalCents < count) {

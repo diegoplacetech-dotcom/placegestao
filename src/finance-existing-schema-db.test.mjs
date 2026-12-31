@@ -71,6 +71,7 @@ test("finance drafts preserve real sales and work-order migrations and their per
     const normalizeLines = (text) => text.replace(/\r\n/g, "\n");
     assert.equal(normalizeLines(candidate), `${header}begin;\n${financeDrafts.map(normalizeLines).join("\n")}\ncommit;\n`);
     await db.exec(candidate);
+    await db.exec(await readFile(new URL("../supabase/purchase_manual_finance.sql", import.meta.url), "utf8"));
 
     assert.equal((await db.query("select count(*)::int as total from public.finance_entries")).rows[0].total, 2);
     const saleEntry = (await db.query("select id from public.finance_entries where source_type='sale_receivable'")).rows[0].id;
