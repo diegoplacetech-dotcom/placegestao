@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PurchaseProduct } from "./purchase";
 import { ProductPurchaseHistory } from "./ProductPurchaseHistory";
+import { CatalogLink, CatalogSettings, Storefront } from "./Storefront";
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
 import { PublicWorkOrderTracking, WorkOrders } from "./WorkOrders";
 import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from "./CustomerDocument";
@@ -68,6 +69,9 @@ type Product = {
   stock: number;
   min_stock: number;
   sale_price: number;
+  catalog_visible: boolean;
+  catalog_pix: number | null;
+  catalog_installments: number;
   cost_price: number;
   barcode: string | null;
   brand: string | null;
@@ -200,6 +204,13 @@ function Icon({ name }: { name: string }) {
 }
 
 function App() {
+  if (new URLSearchParams(window.location.search).has("catalogo")) {
+    return supabase ? <Storefront supabase={supabase} /> : <p>Catálogo indisponível.</p>;
+  }
+  return <ManagementApp />;
+}
+
+function ManagementApp() {
   const [session, setSession] = useState<Session | null>(null);
   const [sessionReady, setSessionReady] = useState(!supabase);
   const [page, setPage] = useState<Page>("Visão geral");
@@ -870,6 +881,11 @@ function App() {
       ["cClassTrib", optionalValue("cclasstrib"), /^\d{6}$/],
     ] as const;
     if (modal === "product") {
+      if (values.has("catalog_visible") && (Number(values.get("sale_price")) < Number(values.get("catalog_installments")) / 100 ||
+          Number(values.get("catalog_pix")) > Number(values.get("sale_price")))) {
+        setError("Confira o preço de venda. Cada parcela deve ter pelo menos R$ 0,01 e o Pix não pode superar o valor no cartão.");
+        return;
+      }
       if (editingProduct && !["admin", "manager"].includes(team.find((member) => member.id === session?.user.id)?.role ?? "")) {
         setError("Somente gerentes e administradores podem editar produtos.");
         return;
@@ -914,6 +930,11 @@ function App() {
           category: String(values.get("category") ?? "").trim(),
           min_stock: Number(values.get("min_stock")),
           sale_price: Number(values.get("sale_price")),
+          ...(canEditProduct && {
+            catalog_visible: values.has("catalog_visible"),
+            catalog_pix: optionalValue("catalog_pix") ? Number(values.get("catalog_pix")) : null,
+            catalog_installments: Number(values.get("catalog_installments") || 1),
+          }),
           cost_price: Number(values.get("cost_price")),
           barcode: optionalValue("barcode"),
           brand: optionalValue("brand"),
@@ -1399,9 +1420,10 @@ function App() {
 
           {page === "Estoque" && <section className="panel data-panel">
             <div className="panel-heading"><div><h2>Produtos e peças <span className="heading-count">{products.length}</span></h2><p>Acompanhe estoque, preços e classificação fiscal dos produtos.</p></div><SearchBox value={query} onChange={setQuery} placeholder="Buscar produto, SKU, GTIN ou NCM..." /></div>
+            <CatalogLink supabase={supabase} count={products.filter(p => p.catalog_visible).length} />
             {imageNotice && <div className={`alert ${imageNotice.warning ? "error" : "success"} sales-notice`} role={imageNotice.warning ? "alert" : "status"}>{imageNotice.message}</div>}
             {productImages.error && <div className="alert error sales-notice" role="alert">{productImages.error} <button type="button" className="text-button" onClick={() => void loadData()}>Tentar novamente</button></div>}
-            {filteredProducts.length === 0 ? <EmptyState title={query ? "Nenhum produto encontrado" : "Seu catálogo está vazio"} detail={query ? "Tente buscar por nome, categoria, SKU, GTIN ou NCM." : "Cadastre peças e acessórios para acompanhar os níveis de estoque."} action={!query ? <button className="button secondary" onClick={() => openModal("product")}><Icon name="plus" /> Cadastrar produto</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>IMAGEM</th><th>PRODUTO</th><th>CATEGORIA</th><th>SKU / GTIN</th><th>NCM / CEST</th><th>ESTOQUE</th><th>PREÇO DE VENDA</th><th>AÇÕES</th></tr></thead><tbody>{filteredProducts.map((product) => <tr key={product.id}><td><ProductThumbnail name={product.name} path={product.image_path} url={product.image_path ? productImages.urls[product.image_path] : undefined} /></td><td><strong>{product.name}</strong>{(product.brand || product.model) && <small className="cell-sub">{[product.brand, product.model].filter(Boolean).join(" · ")}</small>}</td><td>{product.category}</td><td><span className="sku">{product.sku}</span>{product.barcode && <small className="cell-sub">{product.barcode}</small>}</td><td>{product.ncm || "—"}{product.cest && <small className="cell-sub">{product.cest}</small>}</td><td><span className={product.stock <= product.min_stock ? "stock-low" : ""}>{product.stock} {product.unit}</span>{product.stock <= product.min_stock && <small className="cell-sub">Mínimo: {product.min_stock}</small>}</td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(product.sale_price)}</td><td>{canEditProduct ? <><button type="button" className="text-button" onClick={() => { setError(""); setProductImage(null); setEditingProduct(product); setModal("product"); }}>Editar produto</button>{" · "}<button type="button" className="text-button" onClick={() => { setImageNotice(null); setImageProduct(product); }}>{product.image_path ? "Alterar imagem" : "Adicionar imagem"}</button></> : "—"}</td></tr>)}</tbody></table></div>}
+            {filteredProducts.length === 0 ? <EmptyState title={query ? "Nenhum produto encontrado" : "Seu catálogo está vazio"} detail={query ? "Tente buscar por nome, categoria, SKU, GTIN ou NCM." : "Cadastre peças e acessórios para acompanhar os níveis de estoque."} action={!query ? <button className="button secondary" onClick={() => openModal("product")}><Icon name="plus" /> Cadastrar produto</button> : undefined} /> : <div className="table-wrap"><table><thead><tr><th>IMAGEM</th><th>PRODUTO</th><th>CATEGORIA</th><th>SKU / GTIN</th><th>NCM / CEST</th><th>ESTOQUE</th><th>PREÇO DE VENDA</th><th>AÇÕES</th></tr></thead><tbody>{filteredProducts.map((product) => <tr key={product.id}><td><ProductThumbnail name={product.name} path={product.image_path} url={product.image_path ? productImages.urls[product.image_path] : undefined} /></td><td><strong>{product.name}</strong>{product.catalog_visible && <small className="catalog-tag">No catálogo</small>}{(product.brand || product.model) && <small className="cell-sub">{[product.brand, product.model].filter(Boolean).join(" · ")}</small>}</td><td>{product.category}</td><td><span className="sku">{product.sku}</span>{product.barcode && <small className="cell-sub">{product.barcode}</small>}</td><td>{product.ncm || "—"}{product.cest && <small className="cell-sub">{product.cest}</small>}</td><td><span className={product.stock <= product.min_stock ? "stock-low" : ""}>{product.stock} {product.unit}</span>{product.stock <= product.min_stock && <small className="cell-sub">Mínimo: {product.min_stock}</small>}</td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(product.sale_price)}</td><td>{canEditProduct ? <><button type="button" className="text-button" onClick={() => { setError(""); setProductImage(null); setEditingProduct(product); setModal("product"); }}>Editar produto</button>{" · "}<button type="button" className="text-button" onClick={() => { setImageNotice(null); setImageProduct(product); }}>{product.image_path ? "Alterar imagem" : "Adicionar imagem"}</button></> : "—"}</td></tr>)}</tbody></table></div>}
           </section>}
 
           {page === "Equipe" && <section className="panel data-panel">
@@ -1509,6 +1531,7 @@ function App() {
               <label>Preço de venda (R$)<input name="sale_price" type="number" required min="0" step="0.01" defaultValue={editingProduct?.sale_price ?? ""} placeholder="0,00" /></label>
             </div>
           </section>
+          {canEditProduct && <CatalogSettings product={editingProduct} />}
           {editingProduct && <ProductPurchaseHistory key={editingProduct.id} supabase={supabase}
             productId={editingProduct.id} team={team} />}
           <section className="form-section">
