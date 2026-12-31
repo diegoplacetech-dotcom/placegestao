@@ -237,6 +237,12 @@ const durationLabel = (startedAt: string, finishedAt: string | null) => {
   return [days ? `${days}d` : "", hours ? `${hours}h` : "", `${remainingMinutes}min`].filter(Boolean).join(" ");
 };
 const localDateInputValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+function defaultWorkOrderDeadline(openedAt = new Date()) {
+  const due = new Date(openedAt);
+  due.setDate(due.getDate() + 3);
+  return `${localDateInputValue(due)}T${String(due.getHours()).padStart(2, "0")}:${String(due.getMinutes()).padStart(2, "0")}`;
+}
+
 const newDraft = (): CreateDraft => ({
   customer_id: "", device_type: "Celular", brand: "", model: "", color: "", imei: "", serial_number: "",
   reported_issue: "", priority: "normal", due_at: "", technician_id: "", internal_notes: "",
@@ -1370,7 +1376,7 @@ export function WorkOrders({
                 <button type="button" className="button secondary" onClick={() => {
                   setCustomerMode("existing");
                   setNewCustomerDraft({ name: "", phone: "", customer_type: "individual", tax_id: "" });
-                  setDraft({ ...newDraft(), customer_id: selectedOrder.customer_id, device_type: selectedOrder.device_type, brand: selectedOrder.brand, model: selectedOrder.model, color: selectedOrder.color, imei: selectedOrder.imei ?? "", serial_number: selectedOrder.serial_number ?? "", return_of_order_id: selectedOrder.id, reported_issue: `Retorno relacionado à OS #${selectedOrder.os_number}: ` });
+                  setDraft({ ...newDraft(), due_at: defaultWorkOrderDeadline(), customer_id: selectedOrder.customer_id, device_type: selectedOrder.device_type, brand: selectedOrder.brand, model: selectedOrder.model, color: selectedOrder.color, imei: selectedOrder.imei ?? "", serial_number: selectedOrder.serial_number ?? "", return_of_order_id: selectedOrder.id, reported_issue: `Retorno relacionado à OS #${selectedOrder.os_number}: ` });
                   setCreateStep(0); setIntakePhotos({}); setDeviceSecret(""); setImeiCheck(""); setImeiAcknowledged(false);
                   setSelectedOrder(null);
                   setShowCreate(true);
@@ -1527,7 +1533,13 @@ export function WorkOrders({
           </section>
 
           <section className="panel work-order-list">
-            <div className="panel-heading"><div><h2>Ordens de serviço <span className="heading-count">{filteredOrders.length}</span></h2><p>Fila ordenada por prioridade e prazo mais próximo.</p></div><button className="button primary" type="button" onClick={() => { setShowCreate(true); setCreatedLink(""); setCreateStep(0); }} disabled={!canEdit}>+ Nova OS</button></div>
+            <div className="panel-heading"><div><h2>Ordens de serviço <span className="heading-count">{filteredOrders.length}</span></h2><p>Fila ordenada por prioridade e prazo mais próximo.</p></div><button className="button primary" type="button" onClick={() => {
+              const due_at = defaultWorkOrderDeadline();
+              setDraft(current => ({ ...current, due_at }));
+              setShowCreate(true);
+              setCreatedLink("");
+              setCreateStep(0);
+             }} disabled={!canEdit}>+ Nova OS</button></div>
             <div className="work-order-filters">
               <input type="search" placeholder="OS, cliente, telefone, equipamento ou defeito" value={query} onChange={(event) => setQuery(event.target.value)} />
               <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as WorkOrderStatus | "all"); setPickupOnly(false); }}><option value="all">Todos os status</option>{statuses.map((status) => <option key={status} value={status}>{statusNames[status]}</option>)}</select>
