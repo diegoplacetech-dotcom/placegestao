@@ -209,6 +209,7 @@ export function CompanySettings({ supabase, canEdit }: { supabase: SupabaseClien
     const postalCode = documentDigits(draft.postal_code);
     if (!isValidCnpj(normalizedCnpj)) { setFormError("Informe um CNPJ válido."); return; }
     if (!draft.legal_name.trim()) { setFormError("Informe a razão social."); return; }
+    if (kind === "headquarters" && !draft.state_registration.trim()) { setFormError("Informe a inscrição estadual da matriz."); return; }
     if (postalCode && postalCode.length !== 8) { setFormError("Informe o CEP com oito dígitos."); return; }
     if (draft.state && !/^[A-Z]{2}$/.test(draft.state)) { setFormError("Informe a UF com duas letras."); return; }
     if (draft.cnae_main && !/^\d{7}$/.test(draft.cnae_main)) { setFormError("Informe o CNAE principal com sete dígitos."); return; }
@@ -277,7 +278,7 @@ export function CompanySettings({ supabase, canEdit }: { supabase: SupabaseClien
           <label>Razão social<input required maxLength={120} value={draft.legal_name} onChange={(event) => change("legal_name", event.target.value)} /></label>
           <label>Nome fantasia<input maxLength={120} value={draft.trade_name} onChange={(event) => change("trade_name", event.target.value)} /></label>
           <label>CNAE principal <span className="optional">(7 dígitos)</span><input inputMode="numeric" maxLength={7} value={draft.cnae_main} onChange={(event) => change("cnae_main", documentDigits(event.target.value).slice(0, 7))} /></label>
-          <label>Inscrição estadual<input maxLength={30} value={draft.state_registration} onChange={(event) => change("state_registration", event.target.value)} /></label>
+          <label>Inscrição estadual {kind === "headquarters" && <span className="optional">(obrigatória para a matriz)</span>}<input required={kind === "headquarters"} maxLength={30} value={draft.state_registration} onChange={(event) => change("state_registration", event.target.value)} /></label>
           <label>Inscrição municipal<input maxLength={30} value={draft.municipal_registration} onChange={(event) => change("municipal_registration", event.target.value)} /></label>
           <label>Telefone<input type="tel" maxLength={30} value={draft.phone} onChange={(event) => change("phone", event.target.value)} /></label>
           <label>E-mail<input type="email" maxLength={254} value={draft.email} onChange={(event) => change("email", event.target.value)} /></label>

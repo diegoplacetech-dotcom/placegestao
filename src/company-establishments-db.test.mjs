@@ -44,6 +44,18 @@ test("company registrations enforce permissions, hierarchy, unique headquarters 
     await assert.rejects(db.query("delete from public.company_establishments"), /permission denied/i);
     await db.exec("reset role; set role anon");
     await assert.rejects(db.query("select id from public.company_establishments"), /permission denied/i);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/migrations/20261230210000_require_headquarters_state_registration.sql", import.meta.url), "utf8"));
+    await db.exec("set role authenticated; select set_config('test.role', 'manager', false)");
+    assert.equal((await db.query("select id from public.company_establishments where id=$1", [id])).rows.length, 1);
+    await assert.rejects(db.query("update public.company_establishments set legal_name='Sem inscrição' where id=$1", [id]), /company_headquarters_state_registration_required/i);
+    await assert.rejects(db.query("update public.company_establishments set state_registration=$1 where id=$2", [" \t ", id]), /company_headquarters_state_registration_required/i);
+    await db.query("update public.company_establishments set state_registration='123456789' where id=$1", [id]);
+    await assert.rejects(db.query("update public.company_establishments set state_registration='' where id=$1", [id]), /company_headquarters_state_registration_required/i);
+    assert.equal((await db.query("update public.company_establishments set legal_name='Filial atualizada' where id=$1 returning id", [branch.rows[0].id])).rows.length, 1);
+    await db.exec("reset role; delete from public.company_establishments where kind='branch'; delete from public.company_establishments where kind='headquarters'; set role authenticated");
+    await assert.rejects(db.query("insert into public.company_establishments (kind, cnpj, legal_name, tax_regime_crt) values ('headquarters','11222333000181','Matriz','1')"), /company_headquarters_state_registration_required/i);
+    assert.equal((await db.query("insert into public.company_establishments (kind, cnpj, legal_name, tax_regime_crt, state_registration) values ('headquarters','11222333000181','Matriz','1','123456789') returning id")).rows.length, 1);
   } finally {
     await db.close();
   }

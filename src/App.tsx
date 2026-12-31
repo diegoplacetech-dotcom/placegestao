@@ -1249,6 +1249,7 @@ function App() {
               <div className="settings-list">
                 <article><h3>Clientes <span className="badge neutral">Futuramente</span></h3><p>Seleção de campos obrigatórios. Atualmente, nome, telefone e CPF/CNPJ continuam obrigatórios.</p></article>
                 <article><h3>Estoque <span className="badge neutral">Futuramente</span></h3><p>Opção de venda com estoque zerado ou negativo no PDV e na NFC-e. Atualmente, a venda continua limitada ao estoque disponível.</p></article>
+                <article><h3>WhatsApp <span className="badge neutral">Futuramente</span></h3><p>Nas ordens de serviço, o envio continua manual: escolha uma mensagem na OS e confirme o envio no WhatsApp. Ainda não há conexão por QR Code nem envio automático.</p><p>Futuramente, uma única conexão poderá atender avisos de OS e financeiro, incluindo cobranças próximas do vencimento ou vencidas, confirmação de pagamento e envio de comprovantes. O financeiro ainda é experimental e esses avisos não estão disponíveis.</p></article>
                 <article><h3>Emissão fiscal e certificado digital <span className="badge neutral">Futuramente</span></h3><p>A integração para cálculo e emissão de NF-e, NFC-e e NFS-e, incluindo o armazenamento seguro do certificado, ainda não está disponível. Não envie certificados ou senhas pelo cadastro.</p></article>
                 <p>A edição das futuras configurações será restrita a administradores e gerentes.</p>
               </div>
