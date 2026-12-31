@@ -44,7 +44,8 @@ const emptyForm = (): PurchaseForm => ({
   invoice_number: "", invoice_series: "0", issue_date: "", items: [emptyItem()],
 });
 
-export function Purchases({ supabase, refreshAppData, financePreview, canConfirmManual }: {
+export function Purchases({ supabase, refreshAppData, financePreview, canConfirmManual, registerProduct }: {
+  registerProduct: (onCreated: (product: PurchaseProduct) => void) => void;
   supabase: SupabaseClient;
   refreshAppData: () => Promise<void>;
   financePreview: boolean;
@@ -57,6 +58,7 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
   const [loaded, setLoaded] = useState(false);
   const [form, setForm] = useState<PurchaseForm | null>(null);
   const [reviewed, setReviewed] = useState(false);
+  const [pendingItem, setPendingItem] = useState(false);
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState("");
@@ -84,7 +86,7 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
           .select("id,supplier_name,invoice_number,invoice_series,source,created_at")
           .order("created_at", { ascending: false }).order("id").range(start, end)),
         fetchAll<PurchaseProduct>((start, end) => supabase.from("products")
-          .select("id,name,sku,barcode,unit,stock").order("name").order("id").range(start, end)),
+          .select("id,name,sku,barcode,unit,stock,cost_price").order("name").order("id").range(start, end)),
         loadSuppliers(supabase),
       ]);
       setReceipts(rows);
@@ -105,8 +107,9 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
     requestId.current = crypto.randomUUID();
     pendingPayload.current = null;
     pendingPayment.current = null;
-    setForm(next);
+    setForm(next.source === "manual" && financePreview ? { ...next, items: [] } : next);
     setStep(1);
+    setPendingItem(false);
     setMode("cash");
     setMethod("Pix");
     setPaidOn(financeToday());
@@ -372,7 +375,13 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
             ? "Fornecedor associado pelo CPF/CNPJ do XML. Confira se o cadastro está ativo."
             : "Se o CPF/CNPJ for válido, nome e documento serão cadastrados automaticamente ao confirmar a entrada. Complete os demais dados em Fornecedores."}</p>
         </>}
-        {(!manualWizard || step === 2) &&
+        {manualWizard && step === 2 && <PurchaseCart products={products} items={form.items} onPending={setPendingItem}
+          onChange={(items) => { changeForm({ items }); setError(""); }}
+          onRegister={(select) => registerProduct((product) => {
+            setProducts((previous) => [product, ...previous.filter((p) => p.id !== product.id)]);
+            select(product);
+          })} />}
+        {!manualWizard &&
         <div className="form-section">
           <div className="form-section-heading"><h3>Itens e produtos do estoque</h3></div>
           {form.items.map((item, index) => <div className="purchase-item" key={index}>
@@ -453,9 +462,9 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
       </fieldset>
       <div className="modal-actions">
         <button type="button" className="button secondary" disabled={saving} onClick={() => { setForm(null); pendingPayload.current = null; pendingPayment.current = null; void loadReceipts(); }}>Cancelar e consultar histórico</button>
-        {manualWizard && step > 1 && <button type="button" className="button secondary" disabled={saving || Boolean(pendingPayload.current)} onClick={() => { setError(""); setStep(step - 1); }}>Voltar</button>}
+        {manualWizard && step > 1 && <button type="button" className="button secondary" disabled={saving || Boolean(pendingPayload.current)} onClick={() => { setError(""); setPendingItem(false); setStep(step - 1); }}>Voltar</button>}
         {manualWizard && step < 4
-          ? <button type="button" className="button primary" onClick={nextStep}>Próximo</button>
+          ? <button type="button" className="button primary" disabled={step === 2 && (pendingItem || !form.items.length)} onClick={nextStep}>Próximo</button>
           : <button type="submit" className="button primary" disabled={saving}>{saving ? "Confirmando…" : pendingPayload.current ? "Tentar novamente" : "Confirmar entrada"}</button>}
       </div>
     </form> : <section className="panel data-panel">
@@ -473,5 +482,116 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
             {receipts.map((receipt) => <tr key={receipt.id}><td><strong>{receipt.supplier_name}</strong></td><td>{receipt.invoice_number} / {receipt.invoice_series}</td><td>{receipt.source === "xml" ? "XML" : "Avulsa"}</td><td>{new Intl.DateTimeFormat("pt-BR").format(new Date(receipt.created_at))}</td></tr>)}
           </tbody></table></div>}
     </section>}
+  </div>;
+}
+
+function PurchaseCart({ products, items, onChange, onRegister, onPending }: {
+  products: PurchaseProduct[];
+  items: PurchaseItem[];
+  onChange: (items: PurchaseItem[]) => void;
+  onRegister: (select: (product: PurchaseProduct) => void) => void;
+  onPending: (pending: boolean) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<PurchaseProduct | null>(null);
+  const [quantity, setQuantity] = useState("1");
+  const [cost, setCost] = useState("");
+  const [warning, setWarning] = useState("");
+  const [editing, setEditing] = useState<number | null>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const quantityInput = useRef<HTMLInputElement>(null);
+  const term = search.trim().toLowerCase();
+  const matches = products.filter((product) =>
+    [product.name, product.sku, product.barcode].some((value) => value?.toLowerCase().includes(term)));
+  const total = items.length ? purchaseItemsTotalCents(items) : 0;
+
+  function select(product: PurchaseProduct, index: number | null = null) {
+    const line = index === null ? null : items[index];
+    setSelected(product);
+    setQuantity(line?.quantity ?? "1");
+    setCost((line?.unit_cost ?? Number(product.cost_price).toFixed(2)).replace(".", ","));
+    setEditing(index);
+    setWarning("");
+    onPending(true);
+    requestAnimationFrame(() => { quantityInput.current?.focus(); quantityInput.current?.select(); });
+  }
+
+  function reset() {
+    setSelected(null);
+    setEditing(null);
+    setSearch("");
+    setWarning("");
+    onPending(false);
+    requestAnimationFrame(() => searchInput.current?.focus());
+  }
+
+  function add() {
+    if (!selected) return;
+    if (!/^\d{1,6}$/.test(quantity) || !Number(quantity)) return setWarning("Informe uma quantidade inteira de 1 a 999999.");
+    const unitCost = cost.trim().replace(",", ".");
+    if (!/^\d{1,10}(?:\.\d{1,10})?$/.test(unitCost)) return setWarning("Confira o custo unitário.");
+    const line: PurchaseItem = {
+      ...emptyItem(), product_id: selected.id, description: selected.name, supplier_code: selected.sku,
+      barcode: selected.barcode ?? "", commercial_unit: selected.unit, quantity, unit_cost: unitCost,
+    };
+    const next = editing === null ? [...items, line] : items.map((item, i) => i === editing ? line : item);
+    try {
+      purchaseItemsTotalCents(next);
+      onChange(next);
+      reset();
+    } catch (issue) {
+      setWarning(issue instanceof Error ? issue.message : "Confira os itens.");
+    }
+  }
+
+  return <div className="form-section purchase-cart">
+    {!selected ? <>
+      <div className="form-section-heading"><h3>Adicionar produto</h3>
+        <button type="button" className="button secondary" onClick={() => onRegister(select)}>+ Cadastrar produto</button>
+      </div>
+      <label>Buscar no estoque<input ref={searchInput} autoFocus type="search" placeholder="Nome, SKU ou código de barras"
+        value={search} onChange={(event) => setSearch(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          const exact = matches.filter((p) => p.sku.toLowerCase() === term || p.barcode === term);
+          if (term && exact.length === 1) select(exact[0]);
+          else if (matches.length === 1) select(matches[0]);
+        }} /></label>
+      <div className="purchase-results">
+        {matches.map((p) => <button type="button" key={p.id} onClick={() => select(p)}>
+          <span><strong>{p.name}</strong> · {p.sku}</span><span>Estoque: {p.stock} {p.unit}</span>
+        </button>)}
+        {!matches.length && <p className="field-hint">Nenhum produto encontrado. Use “Cadastrar produto” para incluí-lo no estoque.</p>}
+      </div>
+    </> : <>
+      <div className="form-section-heading"><h3>{selected.name} · {selected.sku}</h3>
+        <button type="button" className="text-button" onClick={reset}>{editing === null ? "Trocar produto" : "Cancelar edição"}</button>
+      </div>
+      <div className="purchase-add" onKeyDown={(event) => {
+        if (event.key === "Enter" && event.target instanceof HTMLInputElement) { event.preventDefault(); add(); }
+      }}>
+        <label>Quantidade ({selected.unit})<input ref={quantityInput} inputMode="numeric" value={quantity} onChange={(e) => setQuantity(e.target.value)} /></label>
+        <label>Custo unitário (R$)<input inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} /></label>
+        <button type="button" className="button primary" onClick={add}>{editing === null ? "Adicionar item" : "Salvar alteração"}</button>
+      </div>
+      {warning && <p role="alert" className="alert error">{warning}</p>}
+    </>}
+    <div className="purchase-sum" role="status"><span>Itens adicionados ({items.length})</span>
+      <strong>Total acumulado: {financeMoney(total / 100)}</strong></div>
+    {!items.length ? <p className="field-hint">Selecione um produto e confirme a quantidade para iniciar a lista.</p> :
+      <div className="table-wrap"><table className="cart-table"><thead><tr>
+        <th>Produto</th><th>Qtd.</th><th>Custo unitário</th><th>Subtotal</th><th>Ações</th>
+      </tr></thead><tbody>{items.map((line, i) => <tr key={i}>
+        <td><strong>{line.description}</strong><small className="cell-sub">{line.supplier_code}</small></td>
+        <td>{line.quantity} {line.commercial_unit}</td><td>R$ {line.unit_cost.replace(".", ",")}</td>
+        <td>{financeMoney(purchaseItemsTotalCents([line]) / 100)}</td>
+        <td><button type="button" className="text-button" disabled={!!selected} onClick={() => {
+          const product = products.find((p) => p.id === line.product_id);
+          if (product) select(product, i);
+        }}>Editar</button>{" "}
+        <button type="button" className="text-button customer-delete" disabled={!!selected}
+          onClick={() => onChange(items.filter((_, index) => index !== i))}>Remover</button></td>
+      </tr>)}</tbody></table></div>}
   </div>;
 }

@@ -1,4 +1,5 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PurchaseProduct } from "./purchase";
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
 import { PublicWorkOrderTracking, WorkOrders } from "./WorkOrders";
 import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from "./CustomerDocument";
@@ -218,6 +219,7 @@ function App() {
   const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
   const [productSearch, setProductSearch] = useState("");
   const productSearchRef = useRef<HTMLInputElement>(null);
+  const purchaseProductCreated = useRef<((product: PurchaseProduct) => void) | null>(null);
   const [saleCustomerId, setSaleCustomerId] = useState("");
   const [saleDocumentKind, setSaleDocumentKind] = useState<CustomerKind>("individual");
   const [saleDocument, setSaleDocument] = useState("");
@@ -920,7 +922,7 @@ function App() {
       : modal === "product"
       ? editingProduct
         ? await supabase.from("products").update(productValues).eq("id", editingProduct.id).eq("version", editingProduct.version).select("id").maybeSingle()
-        : await supabase.from("products").insert({ ...productValues, stock: Number(values.get("stock")) }).select("id").single()
+        : await supabase.from("products").insert({ ...productValues, stock: page === "Compras" ? 0 : Number(values.get("stock")) }).select("id").single()
       : await supabase.from("services").insert({
           name: String(values.get("name") ?? "").trim(),
           price: Number(values.get("price")),
@@ -947,6 +949,10 @@ function App() {
         setSaleCustomerId(result.data.id);
       }
       if (modal === "customer" && editingCustomer?.id === saleCustomerId && customerInactive) setSaleCustomerId("");
+      if (modal === "product" && page === "Compras" && !editingProduct && result.data && "id" in result.data && typeof result.data.id === "string") {
+        purchaseProductCreated.current?.({ ...productValues, stock: 0, id: result.data.id });
+        purchaseProductCreated.current = null;
+      }
       setModal(null);
       setProductImage(null);
       await loadData();
@@ -1241,6 +1247,7 @@ function App() {
           {page === "NF-e" && <NfeDrafts supabase={supabase} customers={customers} products={products} />}
           {page === "Fornecedores" && <Suppliers supabase={supabase} />}
           {page === "Compras" && <Purchases supabase={supabase} refreshAppData={loadData}
+            registerProduct={(onCreated) => { purchaseProductCreated.current = onCreated; openModal("product"); }}
             financePreview={import.meta.env.VITE_FINANCE_DRAFT === "true"}
             canConfirmManual={["admin", "manager", "finance"].includes(financeRole)} />}
           {page === "Financeiro" && financeEnabled && <Finance supabase={supabase} userId={session.user.id} role={financeRole} refreshAppData={() => loadData(true)} />}
@@ -1432,7 +1439,9 @@ function App() {
           <section className="form-section">
             <div className="form-section-heading"><h3>Estoque e comercial</h3><span>Unidades e valores do produto</span></div>
             <div className="customer-grid">
-              {editingProduct ? <p className="field-hint">Quantidade atual: {editingProduct.stock} {editingProduct.unit}. Alterada pelas movimentações de compras, vendas e OS.</p> : <label>Quantidade em estoque<input name="stock" type="number" required min="0" step="1" defaultValue="0" /></label>}
+              {editingProduct ? <p className="field-hint">Quantidade atual: {editingProduct.stock} {editingProduct.unit}. Alterada pelas movimentações de compras, vendas e OS.</p> : page === "Compras"
+                ? <p className="field-hint">O cadastro será salvo agora com estoque zero. Informe a quantidade na compra após salvar.</p>
+                : <label>Quantidade em estoque<input name="stock" type="number" required min="0" step="1" defaultValue="0" /></label>}
               <label>Estoque mínimo<input name="min_stock" type="number" required min="0" step="1" defaultValue={editingProduct?.min_stock ?? 2} /></label>
               <label>Unidade de venda<input name="unit" required maxLength={6} defaultValue={editingProduct?.unit ?? "UN"} placeholder="UN" /></label>
               <label>Unidade tributável<input name="tax_unit" required maxLength={6} defaultValue={editingProduct?.tax_unit ?? "UN"} placeholder="UN" /></label>

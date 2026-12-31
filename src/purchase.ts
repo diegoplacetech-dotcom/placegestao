@@ -5,6 +5,7 @@ export type PurchaseProduct = {
   barcode: string | null;
   unit: string;
   stock: number;
+  cost_price: number;
 };
 
 export type PurchaseItem = {
