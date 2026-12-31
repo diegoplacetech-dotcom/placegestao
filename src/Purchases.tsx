@@ -6,6 +6,7 @@ import { installmentBalance, occurrenceDate, parseMoney, splitInstallments } fro
 import { financeMoney, financeToday } from "./finance-ui";
 import { parsePurchaseXml, PurchaseForm, PurchaseItem, PurchaseProduct, purchaseItemsTotalCents, stockQuantity } from "./purchase";
 import { loadSuppliers, Supplier } from "./Suppliers";
+import type { QueueRow } from "./PartPurchases";
 
 type Receipt = {
   id: string;
@@ -31,7 +32,8 @@ type ReceiptPayload = {
 };
 type Installment = { amount: string; due_date: string };
 type PurchasePayment = {
-  mode: "cash" | "installments"; method: string; freight: string; discount: string; extra: string;
+  mode: "cash" | "installments" | "credit"; method: string; freight: string; discount: string; extra: string;
+  supplier_credit: string;
   paid_on: string | null; installments: Installment[];
 };
 
@@ -44,8 +46,10 @@ const emptyForm = (): PurchaseForm => ({
   invoice_number: "", invoice_series: "0", issue_date: "", items: [emptyItem()],
 });
 
-export function Purchases({ supabase, refreshAppData, financePreview, canConfirmManual, registerProduct }: {
-  registerProduct: (onCreated: (product: PurchaseProduct) => void) => void;
+export function Purchases({ supabase, refreshAppData, financePreview, canConfirmManual, registerProduct, batch, onExit }: {
+  registerProduct?: (onCreated: (product: PurchaseProduct) => void) => void;
+  batch?: QueueRow[];
+  onExit?: (confirmed: boolean) => Promise<void>;
   supabase: SupabaseClient;
   refreshAppData: () => Promise<void>;
   financePreview: boolean;
@@ -70,6 +74,11 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
   const [freight, setFreight] = useState("0");
   const [discount, setDiscount] = useState("0");
   const [extra, setExtra] = useState("0");
+  const [invoiceTotal, setInvoiceTotal] = useState("");
+  const [credit, setCredit] = useState("0");
+  const [creditBalance, setCreditBalance] = useState<number | null>(null);
+  const [creditError, setCreditError] = useState(false);
+  const [creditRefresh, setCreditRefresh] = useState(0);
   const [count, setCount] = useState("2");
   const [firstDue, setFirstDue] = useState(financeToday);
   const [installments, setInstallments] = useState<Installment[]>([]);
@@ -77,12 +86,22 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
   const pendingPayload = useRef<ReceiptPayload | null>(null);
   const pendingPayment = useRef<PurchasePayment | null>(null);
   const manualWizard = form?.source === "manual" && financePreview;
+  const supplierId = manualWizard ? suppliers.find((s) => s.tax_id === form?.supplier_document)?.id : undefined;
+  useEffect(() => {
+    let active = true;
+    setCreditBalance(null); setCreditError(false); setCredit("0");
+    if (supplierId) void fetchAll<{amount:number}>((a,b) => supabase.from("supplier_credit_moves")
+      .select("amount").eq("supplier_id",supplierId).order("id").range(a,b))
+      .then((entries) => { if (active) setCreditBalance(entries.reduce((sum,e)=>sum+Math.round(e.amount*100),0)); })
+      .catch(() => { if (active) setCreditError(true); });
+    return () => { active=false; };
+  }, [supabase,supplierId,creditRefresh]);
 
   const loadReceipts = useCallback(async () => {
     setLoading(true);
     try {
       const [rows, catalog, supplierRows] = await Promise.all([
-        fetchAll<Receipt>((start, end) => supabase.from("purchase_receipts")
+        batch ? [] : fetchAll<Receipt>((start, end) => supabase.from("purchase_receipts")
           .select("id,supplier_name,invoice_number,invoice_series,source,created_at")
           .order("created_at", { ascending: false }).order("id").range(start, end)),
         fetchAll<PurchaseProduct>((start, end) => supabase.from("products")
@@ -92,6 +111,21 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
       setReceipts(rows);
       setProducts(catalog);
       setSuppliers(supplierRows);
+      if (batch) {
+        const name = batch[0].supplier.trim().toLowerCase();
+        const matches = supplierRows.filter((s) => s.is_active && name &&
+          [s.name, s.trade_name].some((value) => value?.trim().toLowerCase() === name));
+        const supplier = matches.length === 1 ? matches[0] : undefined;
+        const items = batch.map((row) => {
+          const product = catalog.find((entry) => entry.id === row.product_id);
+          if (!product) throw new Error("Produto não encontrado. Atualize a lista de solicitações.");
+          return { ...emptyItem(), product_id: product.id, description: product.name, supplier_code: product.sku,
+            commercial_unit: product.unit, quantity: String(row.quantity - row.received_quantity),
+            unit_cost: Number(row.unit_cost || product.cost_price).toFixed(2) };
+        });
+        requestId.current = crypto.randomUUID();
+        setForm({ ...emptyForm(), supplier_name: supplier?.name ?? "", supplier_document: supplier?.tax_id ?? "", items });
+      }
       setLoaded(true);
     } catch (issue) {
       setLoaded(false);
@@ -99,7 +133,7 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
     } finally {
       setLoading(false);
     }
-  }, [supabase]);
+  }, [supabase, batch]);
 
   useEffect(() => { void loadReceipts(); }, [loadReceipts]);
 
@@ -196,18 +230,40 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
         new_product: product ? { ...product, barcode: product.barcode || null } : null,
       };
     });
+    if (batch) {
+      const costs = new Map<string, number>();
+      current.items.forEach((item, i) => {
+        const row = batch[i];
+        if (!/^[1-9]\d{0,5}$/.test(item.quantity) || Number(item.quantity) > row.quantity - row.received_quantity)
+          throw new Error(`Confira a quantidade recebida de ${item.description}.`);
+        const cents = parseMoney(item.unit_cost);
+        if (!cents) throw new Error(`Informe o custo de ${item.description}.`);
+        if (costs.has(item.product_id) && costs.get(item.product_id) !== cents)
+          throw new Error(`Confira o custo de ${item.description}. Use um custo único por produto.`);
+        costs.set(item.product_id, cents);
+      });
+      if (totalCents(current) !== parseMoney(invoiceTotal)) throw new Error("O total calculado precisa ser igual ao valor da nota.");
+    }
     return {
+      ...(batch && { invoice_total: (parseMoney(invoiceTotal) / 100).toFixed(2) }),
       p_request_id: requestId.current, p_source: current.source, p_access_key: current.access_key || null,
       p_supplier_name: current.supplier_name.trim(), p_supplier_document: document,
       p_invoice_number: current.invoice_number, p_invoice_series: current.invoice_series,
-      p_issue_date: current.issue_date || null, p_items: items,
+      p_issue_date: current.issue_date || null, p_items: batch ? items.map((item, i) => ({
+        ...item, part_id: batch[i].id, previous: batch[i].received_quantity,
+      })) : items,
     };
   }
 
+  function beforeCredit(current: PurchaseForm) {
+    return purchaseItemsTotalCents(current.items) + parseMoney(freight) - parseMoney(discount) + parseMoney(extra);
+  }
   function totalCents(current: PurchaseForm) {
-    const total = purchaseItemsTotalCents(current.items) + parseMoney(freight) - parseMoney(discount) + parseMoney(extra);
-    if (!Number.isSafeInteger(total) || total <= 0 || total > 999999999999) {
-      throw new Error("O total deve ser positivo e estar dentro do limite financeiro.");
+    const used = parseMoney(credit);
+    if (used > (creditBalance ?? 0)) throw new Error("O crédito informado excede o saldo do fornecedor.");
+    const total = beforeCredit(current) - used;
+    if (!Number.isSafeInteger(total) || total < 0 || (total === 0 && !used) || total > 999999999999) {
+      throw new Error("Confira o total, os descontos e o crédito utilizado.");
     }
     return total;
   }
@@ -215,6 +271,10 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
   function paymentPayload(current: PurchaseForm): PurchasePayment {
     const total = totalCents(current);
     const normalized = (value: string) => (parseMoney(value) / 100).toFixed(2);
+    if (total === 0) return {
+      mode: "credit", method: "Crédito do fornecedor", supplier_credit: normalized(credit),
+      freight: normalized(freight), discount: normalized(discount), extra: normalized(extra), paid_on: null, installments: [],
+    };
     let parts: Installment[];
     if (mode === "cash") {
       occurrenceDate(paidOn, "monthly", 0);
@@ -231,7 +291,7 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
       });
     }
     return {
-      mode, method: mode === "cash" ? method : "Boleto", freight: normalized(freight),
+      mode, supplier_credit: normalized(credit), method: mode === "cash" ? method : "Boleto", freight: normalized(freight),
       discount: normalized(discount), extra: normalized(extra), paid_on: mode === "cash" ? paidOn : null,
       installments: parts,
     };
@@ -268,6 +328,7 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!form || saving) return;
+    if (manualWizard && step < 4) return;
     setError("");
     let payload = pendingPayload.current;
     if (!payload) {
@@ -288,7 +349,7 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
     let confirmed = false;
     try {
       const { data, error: issue } = manualWizard
-        ? await supabase.rpc("confirm_manual_purchase", { p_request_id: payload.p_request_id, p_receipt: payload, p_payment: pendingPayment.current })
+        ? await supabase.rpc(batch ? "confirm_part_invoice" : "confirm_manual_purchase", { p_request_id: payload.p_request_id, p_receipt: payload, p_payment: pendingPayment.current })
         : await supabase.rpc("confirm_purchase_receipt", payload);
       if (issue) {
         if (issue.code === "P0001" || issue.code.startsWith("22") || issue.code.startsWith("23")) {
@@ -306,6 +367,7 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
         confirmed = true;
         pendingPayload.current = null;
         pendingPayment.current = null;
+        if (batch && onExit) { await onExit(true); return; }
         setForm(null);
         setNotice(manualWizard
           ? "Compra confirmada. Estoque e financeiro foram atualizados; preços e custos cadastrados não foram alterados."
@@ -323,12 +385,14 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
   }
 
   let totalPreview = "";
+  let covered = false;
   let installmentPreview = "";
   if (form && manualWizard && step === 3) {
     try {
       const total = totalCents(form);
       totalPreview = financeMoney(total / 100);
-      if (mode === "installments" && installments.length) {
+      covered = total === 0;
+      if (!covered && mode === "installments" && installments.length) {
         const { sum, remaining } = installmentBalance(total, installments);
         const difference = financeMoney(Math.abs(remaining) / 100);
         const status = remaining === 0 ? "Valores conferem." :
@@ -342,6 +406,46 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
     }
   }
 
+  let balance = "";
+  let matchesInvoice = false;
+  if (batch && form && step === 2) {
+    try {
+      const total = totalCents(form);
+      balance = `Itens: ${financeMoney(purchaseItemsTotalCents(form.items) / 100)} · Total calculado: ${financeMoney(total / 100)}`;
+      const diff = parseMoney(invoiceTotal) - total;
+      balance += diff === 0 ? " · Valor confere" :
+        ` · ${diff > 0 ? "Faltam" : "Excede em"} ${financeMoney(Math.abs(diff) / 100)}`;
+      matchesInvoice = diff === 0;
+    } catch (issue) {
+      balance = balance ? balance + " · Informe o valor da nota." : issue instanceof Error ? issue.message : "Confira quantidades, custos e ajustes.";
+    }
+  }
+  if (batch && !form) return <section className="panel part-tabs">
+    <p>{error || "Carregando dados da nota…"}</p>
+    <button type="button" className="text-button" onClick={() => void onExit?.(false)}>Voltar às peças</button>
+  </section>;
+  let suggestion = 0;
+  let remainingCredit = "";
+  if (creditBalance && form && (step === 2 || step === 3)) {
+    try {
+      suggestion = Math.min(creditBalance, Math.max(0,beforeCredit(form)));
+      remainingCredit = financeMoney((creditBalance - parseMoney(credit))/100);
+    } catch { /* Valores em edição. */ }
+  }
+  const adjustments = <>
+    <label>Frete (R$)<input inputMode="decimal" value={freight} onChange={(event) => setFreight(event.target.value)} /></label>
+    <label>Desconto comercial sem crédito (R$)<input inputMode="decimal" value={discount} onChange={(event) => setDiscount(event.target.value)} /></label>
+    <label>Outros acréscimos (R$)<input inputMode="decimal" value={extra} onChange={(event) => setExtra(event.target.value)} /></label>
+    {creditError ? <p>Saldo indisponível. <button type="button" className="text-button" onClick={()=>setCreditRefresh(creditRefresh+1)}>Consultar novamente</button></p> :
+      !!creditBalance && <div className="form-section span-2">
+        <strong>Crédito disponível: {financeMoney(creditBalance/100)}</strong>
+        <label>Crédito já descontado na nota (R$)<input inputMode="decimal" value={credit} onChange={(e)=>setCredit(e.target.value)} /></label>
+        <div className="purchase-actions"><button type="button" className="text-button" disabled={!suggestion}
+          onClick={()=>setCredit((suggestion/100).toFixed(2).replace(".",","))}>Usar {financeMoney(suggestion/100)}</button>
+          {remainingCredit && <span>Saldo após a compra: {remainingCredit}</span>}</div>
+        <p className="field-hint">Informe os itens antes do abatimento. Não repita esse crédito no desconto comercial.</p>
+      </div>}
+  </>;
   return <div className="purchases">
     <div className="alert error sales-fiscal-warning">
       A consulta automática à SEFAZ ainda não está disponível. O XML importado não tem sua assinatura ou autorização fiscal verificada pelo sistema.
@@ -350,13 +454,14 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
     {error && <div className="alert error sales-notice" role="alert">{error}</div>}
     {form ? <form className="panel nfe-form sales-payment-form" noValidate={Boolean(manualWizard)} onSubmit={(event) => void confirm(event)}>
       <div className="form-section-heading"><h2>{manualWizard
-        ? `Entrada de compra · etapa ${step} de 4`
+        ? `${batch ? "Nota de peças das OS" : "Entrada de compra"} · etapa ${step} de 4`
         : `Revisar entrada ${form.source === "xml" ? "do XML" : "avulsa"}`}</h2></div>
       <p className="field-hint">{manualWizard
         ? "1. Fornecedor e nota  →  2. Itens  →  3. Pagamento  →  4. Conferência"
         : "Confira a nota e as sugestões de associação. O estoque só muda após a confirmação."}</p>
       <fieldset disabled={saving || Boolean(pendingPayload.current)} className="purchase-fields">
         {(!manualWizard || step === 1) && <>
+        {batch && <p>Fornecedor indicado nas solicitações: <strong>{batch[0].supplier || "Não informado"}</strong>. Confira o cadastro que emitiu a nota.</p>}
         <div className="customer-grid">
           {form.source === "manual" ? <label>Fornecedor cadastrado<select required value={form.supplier_document} onChange={(event) => {
             const supplier = suppliers.find((entry) => entry.tax_id === event.target.value);
@@ -375,9 +480,34 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
             ? "Fornecedor associado pelo CPF/CNPJ do XML. Confira se o cadastro está ativo."
             : "Se o CPF/CNPJ for válido, nome e documento serão cadastrados automaticamente ao confirmar a entrada. Complete os demais dados em Fornecedores."}</p>
         </>}
-        {manualWizard && step === 2 && <PurchaseCart products={products} items={form.items} onPending={setPendingItem}
+        {batch && step === 2 && <div className="form-section">
+          <h3>Conferência da nota {form.invoice_number} · {form.supplier_name}</h3>
+          <p className="field-hint">Informe o que chegou. O saldo pendente ficará em A conferir. O custo unitário será atualizado nas solicitações e no cadastro do produto, sem ratear o frete.</p>
+          <div className="table-wrap"><table className="invoice-parts"><thead><tr>
+            <th>OS / Peça</th><th>Pendente</th><th>Recebida</th><th>Custo unitário (R$)</th><th>Subtotal</th>
+          </tr></thead><tbody>{form.items.map((item, i) => {
+            const row = batch[i];
+            const remaining = row.quantity - row.received_quantity;
+            let subtotal = "—";
+            try { subtotal = financeMoney(purchaseItemsTotalCents([item]) / 100); } catch { /* Edição incompleta. */ }
+            return <tr key={row.id}><td>#{row.work_orders.os_number} · {item.description}<small className="cell-sub">{item.supplier_code}</small></td>
+              <td>{remaining}</td><td><input aria-label={`Quantidade recebida de ${item.description} OS ${row.work_orders.os_number}`} type="number" min="1" max={remaining} step="1"
+                value={item.quantity} onChange={(e) => changeItem(i, { quantity: e.target.value })} /></td>
+              <td><input inputMode="decimal" aria-label={`Custo de ${item.description} OS ${row.work_orders.os_number}`}
+                value={item.unit_cost.replace(".", ",")} onChange={(e) => {
+                  const cost = e.target.value.replace(",", ".");
+                  changeForm({ items: form.items.map((entry) => entry.product_id === item.product_id ? { ...entry, unit_cost: cost } : entry) });
+                }} /></td><td>{subtotal}</td></tr>;
+          })}</tbody></table></div>
+          <div className="customer-grid">
+            <label>Valor total da nota (R$)<input inputMode="decimal" placeholder="0,00" value={invoiceTotal} onChange={(e) => setInvoiceTotal(e.target.value)} /></label>
+            {adjustments}
+          </div>
+          <div role="status" className={matchesInvoice ? "alert success" : "purchase-sum"}>{balance}</div>
+        </div>}
+        {!batch && manualWizard && step === 2 && <PurchaseCart products={products} items={form.items} onPending={setPendingItem}
           onChange={(items) => { changeForm({ items }); setError(""); }}
-          onRegister={(select) => registerProduct((product) => {
+          onRegister={(select) => registerProduct?.((product) => {
             setProducts((previous) => [product, ...previous.filter((p) => p.id !== product.id)]);
             select(product);
           })} />}
@@ -415,9 +545,8 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
           <div className="form-section-heading"><h3>Pagamento da compra</h3></div>
           <p>Subtotal dos itens: <strong>{financeMoney(purchaseItemsTotalCents(form.items) / 100)}</strong></p>
           <div className="customer-grid">
-            <label>Frete (R$)<input inputMode="decimal" value={freight} onChange={(event) => setFreight(event.target.value)} /></label>
-            <label>Desconto (R$)<input inputMode="decimal" value={discount} onChange={(event) => setDiscount(event.target.value)} /></label>
-            <label>Outros acréscimos (R$)<input inputMode="decimal" value={extra} onChange={(event) => setExtra(event.target.value)} /></label>
+            {!batch && adjustments}
+            {covered ? <p>Nota integralmente compensada pelo crédito. Nenhuma conta a pagar será criada.</p> : <>
             <label>Condição de pagamento<select value={mode} onChange={(event) => {
               setMode(event.target.value === "cash" ? "cash" : "installments"); setInstallments([]);
             }}><option value="cash">À vista — já pago</option><option value="installments">Boleto a prazo</option></select></label>
@@ -430,9 +559,10 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
               <label>Quantidade de parcelas<input type="number" min="1" max="60" step="1" value={count} onChange={(event) => { setCount(event.target.value); setInstallments([]); }} /></label>
               <label>Primeiro vencimento<input type="date" min="1900-01-01" max="9999-12-31" value={firstDue} onChange={(event) => { setFirstDue(event.target.value); setInstallments([]); }} /></label>
             </>}
+            </>}
           </div>
           <p><strong>Total da compra:</strong> {totalPreview}</p>
-          {mode === "installments" && <>
+          {!covered && mode === "installments" && <>
             <p className="field-hint">Gere parcelas mensais iguais e ajuste os valores ou vencimentos quando necessário. Se alterar o total, confira ou gere novamente.</p>
             <button type="button" className="button secondary" onClick={generateInstallments}>Gerar parcelas</button>
             <p role="status">{installmentPreview}</p>
@@ -448,23 +578,25 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
           <div className="form-section-heading"><h3>Confira antes de confirmar</h3></div>
           <p><strong>Fornecedor:</strong> {form.supplier_name} · {form.supplier_document}</p>
           <p><strong>Nota:</strong> {form.invoice_number} / {form.invoice_series} · Emissão: {form.issue_date || "não informada"}</p>
+          {batch && <p>Valor conferido da nota: <strong>{financeMoney(parseMoney(invoiceTotal) / 100)}</strong>. A confirmação atualiza o custo dos produtos e das solicitações. Os preços de venda permanecem iguais.</p>}
           <div className="table-wrap"><table><thead><tr><th>ITEM</th><th>QUANTIDADE</th><th>CUSTO UNITÁRIO</th><th>ESTOQUE</th></tr></thead><tbody>
-            {form.items.map((item, index) => <tr key={index}><td>{item.description}</td><td>{item.quantity} {item.commercial_unit}</td>
+            {form.items.map((item, index) => <tr key={index}><td>{batch && `OS #${batch[index].work_orders.os_number} · `}{item.description}</td><td>{item.quantity} {item.commercial_unit}</td>
               <td>R$ {item.unit_cost}</td><td>{stockQuantity(item.quantity, item.conversion_factor)} · {item.new_product?.name ?? products.find((product) => product.id === item.product_id)?.name}</td></tr>)}
           </tbody></table></div>
           <p><strong>Subtotal:</strong> {financeMoney(purchaseItemsTotalCents(form.items) / 100)} · <strong>Frete:</strong> {financeMoney(parseMoney(freight) / 100)}
             {" "}· <strong>Desconto:</strong> {financeMoney(parseMoney(discount) / 100)} · <strong>Acréscimos:</strong> {financeMoney(parseMoney(extra) / 100)}</p>
-          <p><strong>Total:</strong> {financeMoney(totalCents(form) / 100)} · <strong>Pagamento:</strong> {mode === "cash" ? `${method} à vista — quitado` : "Boleto a prazo"}</p>
+          {parseMoney(credit)>0 && <p><strong>Crédito utilizado:</strong> {financeMoney(parseMoney(credit)/100)} · Saldo restante: {financeMoney(((creditBalance??0)-parseMoney(credit))/100)}</p>}
+          <p><strong>Total:</strong> {financeMoney(totalCents(form) / 100)} · <strong>Pagamento:</strong> {!totalCents(form) ? "Quitado com crédito do fornecedor" : mode === "cash" ? `${method} à vista — quitado` : "Boleto a prazo"}</p>
           <ul>{paymentPayload(form).installments.map((part, index) => <li key={index}>Parcela {index + 1}: {financeMoney(parseMoney(part.amount) / 100)} — {part.due_date.split("-").reverse().join("/")}</li>)}</ul>
           <p className="field-hint">A confirmação registra a compra, atualiza o estoque e cria os lançamentos financeiros juntos.</p>
         </div>}
         {(!manualWizard || step === 4) && <label className="purchase-review"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /> {manualWizard ? "Revisei a compra, o estoque e o pagamento." : "Revisei os produtos e quantidades que entrarão no estoque."}</label>}
       </fieldset>
       <div className="modal-actions">
-        <button type="button" className="button secondary" disabled={saving} onClick={() => { setForm(null); pendingPayload.current = null; pendingPayment.current = null; void loadReceipts(); }}>Cancelar e consultar histórico</button>
+        <button type="button" className="button secondary" disabled={saving} onClick={() => { if (batch) return void onExit?.(false); setForm(null); pendingPayload.current = null; pendingPayment.current = null; void loadReceipts(); }}>{batch ? "Voltar à seleção" : "Cancelar e consultar histórico"}</button>
         {manualWizard && step > 1 && <button type="button" className="button secondary" disabled={saving || Boolean(pendingPayload.current)} onClick={() => { setError(""); setPendingItem(false); setStep(step - 1); }}>Voltar</button>}
         {manualWizard && step < 4
-          ? <button type="button" className="button primary" disabled={step === 2 && (pendingItem || !form.items.length)} onClick={nextStep}>Próximo</button>
+          ? <button type="button" className="button primary" disabled={step === 2 && (pendingItem || !form.items.length || (!!batch && !matchesInvoice))} onClick={nextStep}>{batch && step === 2 ? "Ir para pagamento" : "Próximo"}</button>
           : <button type="submit" className="button primary" disabled={saving}>{saving ? "Confirmando…" : pendingPayload.current ? "Tentar novamente" : "Confirmar entrada"}</button>}
       </div>
     </form> : <section className="panel data-panel">

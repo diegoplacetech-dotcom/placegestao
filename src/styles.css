@@ -118,6 +118,17 @@ td strong{color:#393e50;font-size:11px;font-weight:600}
 .company-settings{margin-bottom:16px}
 .company-settings-content{display:grid;gap:12px;padding:20px}
 .part-tabs{margin:12px 18px;font-size:12px;flex-wrap:wrap}
+.part-tabs select{border:1px solid #dddfea;border-radius:6px;padding:8px;background:white}
+.part-list input[type=checkbox]{width:17px;height:17px;accent-color:#5255c9;vertical-align:middle}
+.invoice-parts input{width:105px}
+.role-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px;padding:12px 18px}
+.role-totals button{display:grid;text-align:left;gap:6px;padding:16px;border:1px solid #e4e6ef;background:#fafbff;border-radius:10px;color:#495269;font-size:12px}
+.role-totals button strong{font-size:22px;color:#252940}
+.role-totals button:hover{border-color:#7776d1}
+.credits .role-totals{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
+.credits .role-totals [aria-pressed=true]{background:#efefff;border-color:#6866da}
+.credits select{max-width:100%}
+.credits .cell-sub{max-width:250px;white-space:normal;overflow-wrap:anywhere}
 .modal-card.part-report{width:min(100%,620px);grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;gap:12px}
 .part-report .table-wrap{max-height:25vh;overflow:auto}
 .part-report td{white-space:normal;overflow-wrap:anywhere}

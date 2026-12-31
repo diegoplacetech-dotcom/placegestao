@@ -10,6 +10,7 @@ import "./work-orders.css";
 import { printReceipt, receiptDate } from "./Receipt";
 import { PartAction, RequestedPart } from "./PartPurchases";
 import { orderIdentity, printThermalLabels } from "./ThermalLabels";
+import { ReturnPart } from "./ReturnPart";
 
 type CustomerOption = CustomerReference;
 type TeamOption = { id: string; full_name: string; role: string };
@@ -1227,7 +1228,24 @@ export function WorkOrders({
                       setActiveTab("parts");
                       await Promise.all([refresh(), refreshAppData()]);
                       setNotice(part.status === "requested" ? "Compra registrada." : "Entrada confirmada e estoque atualizado.");
-                    }} /></td>
+                    }} />
+                    {canEdit && part.received_quantity > 0 && <>
+                      <button type="button" className="text-button" onClick={() => {
+                        const product = catalog.find((p) => p.id === part.product_id);
+                        if (!product) return showError("Produto não localizado no estoque.");
+                        setActiveTab("estimate");
+                        if (items.some((item) => item.product_id === product.id)) {
+                          setNotice("Esta peça já está no orçamento. Confira a quantidade e a baixa de estoque.");
+                          return;
+                        }
+                        setItemType("part"); setItemReference(product.id); setItemQuantity("1");
+                        setItemPrice(String(part.unit_price || product.sale_price)); setItemCost(String(part.unit_cost));
+                        setItemDiscount("0");
+                        setNotice("Confira os valores, adicione ao orçamento e use Dar baixa para registrar o consumo.");
+                      }}>Usar na OS</button>
+                      <ReturnPart part={part} supabase={supabase} refresh={refreshAppData} />
+                    </>}
+                  </td>
                 </tr>)}
                 {!parts.length && <tr><td colSpan={7}>Nenhuma peça solicitada.</td></tr>}
               </tbody></table></div>
@@ -1244,7 +1262,7 @@ export function WorkOrders({
                 <label>Previsão<input type="date" value={partDraft.expected_at} onChange={(event) => setPartDraft({ ...partDraft, expected_at: event.target.value })} /></label>
                 <button className="button primary" type="submit" disabled={!canEdit || saving}>Solicitar peça</button>
               </form>
-              <p className="field-hint">Acompanhe os pedidos na Visão geral. A conferência dá entrada no estoque. Para usar a peça, adicione-a ao orçamento e faça a baixa.</p>
+              <p className="field-hint">Após a conferência, a peça permanece em estoque até você dar baixa na OS ou solicitar uma devolução.</p>
             </div>}
 
             {activeTab === "photos" && <div className="work-order-photos">

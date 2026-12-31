@@ -5,6 +5,7 @@ import { fetchAll } from "./customer-history";
 import { financeMoney, financeToday } from "./finance-ui";
 import { parseMoney } from "./finance";
 import { PartReport } from "./PartReport";
+import { Purchases } from "./Purchases";
 
 const partFields = "id,work_order_id,product_id,description,supplier,quantity,unit_cost,unit_price,ordered_at,expected_at,received_at,status,received_quantity,received_amount";
 export type RequestedPart = {
@@ -20,7 +21,7 @@ type Props = {
   canPay: boolean;
   refresh: () => Promise<void>;
 };
-type QueueRow = RequestedPart & { work_orders: { os_number: number; customer_name: string } };
+export type QueueRow = RequestedPart & { work_orders: { os_number: number; customer_name: string } };
 
 export function PartAction({ part, supabase, products, canPay, refresh, os }: Props & { part: RequestedPart; os: number }) {
   const [open, setOpen] = useState(false);
@@ -117,6 +118,9 @@ export function PartPurchases({ supabase, products, canPay, refresh }: Props) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [report, setReport] = useState(false);
+  const [vendor, setVendor] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [batch, setBatch] = useState<QueueRow[] | null>(null);
   const sequence = useRef(0);
   const load = useCallback(async () => {
     const current = ++sequence.current;
@@ -127,14 +131,28 @@ export function PartPurchases({ supabase, products, canPay, refresh }: Props) {
         .select(partFields + ",work_orders!inner(os_number,customer_name)")
         .in("status", ["requested", "ordered"]).order("created_at").order("id").range(start, end)
         .returns<QueueRow[]>());
-      if (current === sequence.current) { setRows(data); return true; }
+      if (current === sequence.current) { setRows(data); setSelected([]); setVendor(""); return true; }
     } catch (issue) {
       if (current === sequence.current) setError(issue instanceof Error && /received_quantity|received_amount/.test(issue.message)
         ? "A conferência de peças aguarda a atualização do banco de dados." : "Não foi possível consultar as peças. Tente atualizar a lista.");
     } finally { if (current === sequence.current) setLoading(false); }
   }, [supabase]);
   useEffect(() => { void load(); }, [load]);
-  const visible = rows.filter((row) => row.status === tab);
+  const grouping = tab === "ordered" && canPay;
+  const vendorKey = (row: QueueRow) => row.supplier.trim().toLocaleLowerCase("pt-BR") || "—";
+  const vendors = [...new Set(rows.filter((r) => r.status === "ordered").map(vendorKey))];
+  const visible = rows.filter((row) => row.status === tab && (!grouping || !vendor || vendorKey(row) === vendor));
+  const selectedRows = visible.filter((r) => selected.includes(r.id));
+  const eligible = visible.filter((r) => r.product_id);
+  const mixed = new Set(selectedRows.map(vendorKey)).size > 1;
+  if (batch) return <Purchases supabase={supabase} financePreview canConfirmManual={canPay}
+    refreshAppData={refresh} batch={batch} onExit={async (confirmed) => {
+      setBatch(null);
+      if (confirmed) {
+        setNotice("Nota confirmada. Solicitações, estoque, custos e financeiro atualizados.");
+        await Promise.all([load(), refresh()]);
+      }
+    }} />;
   return <section className="panel data-panel">
     <div className="panel-heading"><div><h2>Peças das ordens de serviço</h2><p>Solicitações de compra e entregas pendentes</p></div>
       <button type="button" className="text-button" disabled={loading} onClick={() => { setNotice(""); void load(); }}>Atualizar</button></div>
@@ -144,21 +162,37 @@ export function PartPurchases({ supabase, products, canPay, refresh }: Props) {
       {tab === "requested" && <button type="button" className="button secondary" disabled={loading || !!error || !visible.length}
         onClick={async () => { if (await load()) setReport(true); }}>Gerar relatório de peças</button>}
     </div>
+    {grouping && !loading && !error && vendors.length > 0 && <div className="purchase-actions part-tabs">
+      <label>Fornecedor do pedido <select value={vendor} onChange={(event) => { setVendor(event.target.value); setSelected([]); }}>
+        <option value="">Todos</option>{vendors.map((name) => <option key={name} value={name}>{rows.find((r) => vendorKey(r) === name)?.supplier.trim() || "Sem fornecedor"}</option>)}
+      </select></label>
+      <button type="button" className="button primary" disabled={!selectedRows.length || mixed || selectedRows.length > 200}
+        onClick={() => { setNotice(""); setBatch(selectedRows); }}>Conferir nota ({selectedRows.length})</button>
+      {mixed && <span role="alert">Selecione peças do mesmo fornecedor.</span>}
+      {selectedRows.length > 200 && <span role="alert">Selecione no máximo 200 solicitações.</span>}
+    </div>}
     {report && !loading && !error && <PartReport rows={visible} products={products} supabase={supabase} close={() => setReport(false)} />}
     {notice && <div className="alert success" role="status">{notice}</div>}
     {error ? <div className="alert error">{error}</div> : loading ? <p className="part-tabs">Carregando peças…</p> :
       !visible.length ? <p className="part-tabs">{tab === "requested" ? "Nenhuma peça aguardando compra." : "Nenhuma entrega pendente."}</p> :
-      <div className="table-wrap part-list"><table><thead><tr><th>OS / Cliente</th><th>Peça</th><th>Fornecedor</th><th>Pendente</th><th>Previsão</th><th>Ação</th></tr></thead>
+      <div className="table-wrap part-list"><table><thead><tr>
+        {grouping && <th><label><input type="checkbox" checked={!!eligible.length && selectedRows.length === eligible.length}
+          ref={(input) => { if (input) input.indeterminate = selectedRows.length > 0 && selectedRows.length < eligible.length; }}
+          onChange={(event) => setSelected(event.target.checked ? eligible.map((r) => r.id) : [])} /> Todas</label></th>}
+        <th>OS / Cliente</th><th>Peça</th><th>Fornecedor</th><th>Pendente</th><th>Previsão</th><th>Ação</th></tr></thead>
         <tbody>{visible.map((row) => <tr key={row.id}>
+          {grouping && <td><input type="checkbox" aria-label={`Selecionar ${row.description} da OS ${row.work_orders.os_number}`}
+            disabled={!row.product_id} checked={selected.includes(row.id)}
+            onChange={(event) => setSelected(event.target.checked ? [...selected, row.id] : selected.filter((id) => id !== row.id))} /></td>}
           <td><strong>#{row.work_orders.os_number}</strong><small className="cell-sub">{row.work_orders.customer_name}</small></td>
           <td>{row.description}<small className="cell-sub">{products.find((p) => p.id === row.product_id)?.sku}</small></td>
           <td>{row.supplier || "—"}</td><td>{row.quantity - row.received_quantity} de {row.quantity}</td>
           <td className={row.expected_at && row.expected_at.slice(0,10) < financeToday() ? "work-order-overdue" : ""}>{row.expected_at ? new Date(row.expected_at).toLocaleDateString("pt-BR") : "—"}</td>
-          <td><PartAction part={row} os={row.work_orders.os_number} supabase={supabase} products={products} canPay={canPay}
+          <td>{grouping && selectedRows.length ? "—" : <PartAction part={row} os={row.work_orders.os_number} supabase={supabase} products={products} canPay={canPay}
             refresh={async () => {
               setNotice(tab === "requested" ? "Compra registrada. Acompanhe a entrega em A conferir." : "Entrada confirmada e estoque atualizado.");
               await Promise.all([load(), refresh()]);
-            }} /></td>
+            }} />}</td>
         </tr>)}</tbody></table></div>}
   </section>;
 }

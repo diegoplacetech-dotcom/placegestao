@@ -110,6 +110,16 @@ A página **NF-e** salva rascunhos de venda e devolução de entrada ou saída, 
 - Os pagamentos da OS são registrados em tabelas próprias e não são lançados como recebíveis de vendas do PDV. A integração com o financeiro geral está em prévia e ainda não está liberada.
 - O envio pelo WhatsApp abre uma mensagem preenchida para conferência e envio manual. O acompanhamento público não expõe IMEI, telefone ou dados financeiros.
 
+## Painéis, devoluções e crédito do fornecedor
+
+Na Visão geral, técnicos acompanham OS em aberto atribuídas a eles e OS sem técnico. O financeiro vê os saldos a pagar e a receber, com vencimentos de hoje e atrasados. Administradores e gerentes têm a visão completa. Os demais perfis preservam a visão operacional. O filtro da página não substitui as permissões dos módulos nem as políticas de acesso no banco.
+
+Em **Peças e serviços**, a peça recebida permanece no estoque até a baixa ou devolução. Para devolver, escolha a entrega, a quantidade, o motivo e o destino. A reserva reduz a disponibilidade. Confirme o envio físico apenas depois da entrega ao fornecedor. A lista de WhatsApp e o PDF não movimentam estoque. Devoluções recusadas só voltam ao estoque após confirmação do retorno físico.
+
+Em **Fornecedores → Devoluções e créditos**, selecione o fornecedor para incluir saldo inicial ou ajuste com justificativa. A confirmação do crédito exige o valor reconhecido e aceita um print opcional. O alerta aparece após sete dias. No lançamento manual ou na conferência por nota, informe custos antes do abatimento, o desconto comercial separado e o crédito efetivamente descontado. Se o crédito quitar a nota, não há parcelas. A importação XML continua com o fluxo anterior.
+
+Para esta atualização em bancos que já têm o financeiro e a compra manual, aplique em ordem as migrations de conferência por nota e devoluções (`20261231180000_part_invoice.sql` e `20261231190000_supplier_returns.sql`), depois `supabase/purchase_supplier_credit.sql` em transação única, antes de ativar o cliente. Esse último arquivo depende das funções de `purchase_manual_finance.sql` e substitui a confirmação manual e a criação posterior de conta vinculada. Não reaplique os scripts financeiros anteriores em produção. Use `VITE_FINANCE_DRAFT=true` para o fluxo financeiro.
+
 ## Publicar na Vercel
 
 Importe o repositório GitHub como um projeto Vite e adicione `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` nas variáveis de ambiente da Vercel (Production, Preview e Development, conforme necessário). O comando de build é `npm run build` e a pasta de saída é `dist`.

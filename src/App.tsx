@@ -19,6 +19,8 @@ import { CustomerSearchField, matchesCustomer } from "./customer-search";
 import { lookupCompany } from "./company-lookup";
 import { CompanySettings } from "./CompanySettings";
 import { PartPurchases } from "./PartPurchases";
+import { RoleDashboard } from "./RoleDashboard";
+import { SupplierCredits } from "./SupplierCredits";
 import { printReceipt, receiptDate } from "./Receipt";
 
 declare global {
@@ -200,10 +202,12 @@ function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [sessionReady, setSessionReady] = useState(!supabase);
   const [page, setPage] = useState<Page>("Visão geral");
+  const overview = page === "Visão geral";
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [team, setTeam] = useState<Profile[]>([]);
+  const [dashboardRevision, setDashboardRevision] = useState(0);
   const [sales, setSales] = useState<Sale[]>([]);
   const [receivables, setReceivables] = useState<Receivable[]>([]);
   const [receivablesAvailable, setReceivablesAvailable] = useState<boolean | null>(null);
@@ -278,9 +282,18 @@ function App() {
     setError("");
     setReceivablesAvailable(null);
     try {
+      if (overview) {
+        const profile = await supabase.from("profiles").select("id,full_name,role,created_at").eq("id",session.user.id).single();
+        if (profile.error) throw profile.error;
+        if (["technician","finance"].includes(profile.data.role)) {
+          setTeam([profile.data]);
+          setCustomers([]); setProducts([]); setServices([]); setSales([]); setReceivables([]);
+          return;
+        }
+      }
       const [customerResult, productResult, serviceResult, teamResult, salesResult, receivablesResult] = await Promise.all([
         supabase.from("customers").select("id,name,phone,email,customer_type,tax_id,trade_name,state_registration,municipal_registration,icms_registration_status,postal_code,street,number,complement,neighborhood,city,state,ibge_code,is_active,created_at").order("created_at", { ascending: false }),
-        supabase.from("products").select("id,version,name,image_path,sku,category,stock,min_stock,sale_price,cost_price,barcode,brand,model,unit,tax_unit,tax_conversion_factor,ncm,cest,icms_origin,icms_cst,icms_csosn,ipi_cst,pis_cst,cofins_cst,ibs_cbs_cst,cclasstrib").order("name"),
+        supabase.from("products").select("*").order("name"),
         supabase.from("services").select("id,name,price").order("name"),
         supabase.from("profiles").select("id,full_name,role,created_at").order("created_at"),
         supabase.from("sales").select("id,sale_number,sale_type,customer_name,total_amount,payment_status,nfce_status,created_at").order("created_at", { ascending: false }).limit(30),
@@ -298,7 +311,7 @@ function App() {
         updatedReceivables = originalReceivables.map((item) => ({ ...item, financial_amount: Number(item.amount), settled_amount: 0 }));
       }
       setCustomers(customerResult.data ?? []);
-      setProducts(productResult.data ?? []);
+      setProducts((productResult.data ?? []).map((p) => ({ ...p, stock: p.stock - (p.return_reserved ?? 0) })));
       setServices(serviceResult.data ?? []);
       setTeam(teamResult.data ?? []);
       setSales(salesResult.data ?? []);
@@ -312,7 +325,7 @@ function App() {
     } finally {
       setLoading(false);
     }
-  }, [session]);
+  }, [session, overview]);
 
   useEffect(() => {
     void loadData();
@@ -1027,7 +1040,8 @@ function App() {
   const financeEnabled = import.meta.env.VITE_FINANCE_DRAFT === "true" && ["admin", "manager", "finance"].includes(financeRole);
   const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Fornecedores: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Compras: "cart", Financeiro: "receipt", Equipe: "team", PDV: "cart", "NFC-e": "receipt", "NF-e": "receipt", Configurações: "settings" };
   const pageDescription: Record<Page, string> = {
-    "Visão geral": "Acompanhe os números e a rotina da sua loja.",
+    "Visão geral": financeRole === "technician" ? "Acompanhe suas ordens e os serviços que aguardam um técnico." :
+      financeRole === "finance" ? "Confira saldos e vencimentos." : "Acompanhe os números e a rotina da sua loja.",
     Clientes: "Organize os contatos e o histórico de quem confia no seu trabalho.",
     Fornecedores: "Cadastre e gerencie os fornecedores das suas compras.",
     "Ordens de Serviço": "Organize o balcão, a bancada técnica, os prazos e as retiradas.",
@@ -1273,7 +1287,10 @@ function App() {
           {page === "PDV" && salesCheckout("pdv")}
           {page === "NFC-e" && salesCheckout("nfce")}
           {page === "NF-e" && <NfeDrafts supabase={supabase} customers={customers} products={products} />}
-          {page === "Fornecedores" && <Suppliers supabase={supabase} />}
+          {page === "Fornecedores" && <>
+            <Suppliers supabase={supabase} />
+            {financeEnabled && <SupplierCredits supabase={supabase} team={team} manager={canEditProduct} statement refresh={() => loadData(true)} />}
+          </>}
           {page === "Compras" && <Purchases supabase={supabase} refreshAppData={loadData}
             registerProduct={(onCreated) => { purchaseProductCreated.current = onCreated; openModal("product"); }}
             financePreview={import.meta.env.VITE_FINANCE_DRAFT === "true"}
@@ -1307,13 +1324,21 @@ function App() {
           {page === "Visão geral" && (
             <>
               <div className="welcome-strip"><div><span className="welcome-icon">✦</span><span><strong>Bom trabalho, {session.user.email?.split("@")[0]}!</strong><small>Veja um resumo da sua operação hoje.</small></span></div><span className="welcome-date">{new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "numeric", month: "long" }).format(new Date())}</span></div>
+              {!team.some((m) => m.id === session.user.id) ? <p>Consultando perfil…</p> : <>
+              {(canEditProduct || ["technician","finance"].includes(financeRole)) &&
+                <RoleDashboard key={session.user.id + financeRole + dashboardRevision} supabase={supabase} role={financeRole} userId={session.user.id} navigate={setPage} />}
+              {!["technician","finance"].includes(financeRole) && <>
               <div className="stats-grid">
                 <StatCard label="Clientes cadastrados" value={customers.length} icon="people" tone="blue" detail="Base de clientes" />
                 <StatCard label="Produtos no catálogo" value={products.length} icon="box" tone="purple" detail="Itens cadastrados" />
                 <StatCard label="Itens com estoque baixo" value={lowStock.length} icon="box" tone="amber" detail={lowStock.length ? "Precisam de atenção" : "Tudo em dia"} />
                 <StatCard label="Pessoas na equipe" value={team.length} icon="team" tone="green" detail="Acessos cadastrados" />
               </div>
-              <PartPurchases supabase={supabase} products={products} canPay={financeEnabled} refresh={() => loadData(true)} />
+              <PartPurchases supabase={supabase} products={products} canPay={financeEnabled} refresh={async () => {
+                setDashboardRevision((v) => v + 1);
+                await loadData(true);
+              }} />
+              {canEditProduct && <SupplierCredits key={dashboardRevision} supabase={supabase} manager team={team} refresh={() => loadData(true)} />}
               <div className="dashboard-grid">
                 <section className="panel inventory-panel">
                   <div className="panel-heading"><div><h2>Atenção ao estoque</h2><p>Produtos no limite ou abaixo do mínimo</p></div><button className="text-button" onClick={() => setPage("Estoque")}>Ver estoque <Icon name="arrow" /></button></div>
@@ -1326,6 +1351,8 @@ function App() {
                   <div className="tip-card"><span>✦</span><p><strong>Dica para começar</strong><br />Cadastre seus produtos e clientes para acompanhar a operação por aqui.</p></div>
                 </section>
               </div>
+              </>}
+              </>}
             </>
           )}
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-async function prepareLogo(file: File) {
+export async function prepareImage(file: File) {
   if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024) {
     throw new Error("Escolha uma imagem PNG, JPG ou WebP de até 5 MB.");
   }
@@ -54,7 +54,7 @@ export function CompanyLogo({ supabase, canEdit }: { supabase: SupabaseClient; c
     setBusy(true);
     setNotice("");
     setError("");
-    try { setDraft(await prepareLogo(file)); }
+    try { setDraft(await prepareImage(file)); }
     catch (issue) { setError(issue instanceof Error ? issue.message : "Imagem inválida."); }
     finally { setBusy(false); }
   }

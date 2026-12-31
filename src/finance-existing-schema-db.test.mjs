@@ -72,6 +72,7 @@ test("finance drafts preserve real sales and work-order migrations and their per
     assert.equal(normalizeLines(candidate), `${header}begin;\n${financeDrafts.map(normalizeLines).join("\n")}\ncommit;\n`);
     await db.exec(candidate);
     await db.exec(await readFile(new URL("../supabase/purchase_manual_finance.sql", import.meta.url), "utf8"));
+    await db.exec(await readFile(new URL("../supabase/purchase_supplier_credit.sql", import.meta.url), "utf8"));
 
     assert.equal((await db.query("select count(*)::int as total from public.finance_entries")).rows[0].total, 2);
     const saleEntry = (await db.query("select id from public.finance_entries where source_type='sale_receivable'")).rows[0].id;
@@ -180,6 +181,90 @@ test("finance drafts preserve real sales and work-order migrations and their per
     assert.deepEqual((await db.query(`select count(*)::int as receipts, count(f.id)::int as payables, sum(f.amount)::int as amount
       from public.work_order_part_receipts r left join public.finance_entries f on f.id=r.finance_entry_id
       where r.part_id=$1`,[part])).rows[0], {receipts:2,payables:1,amount:61});
+    const ids = [(await request(product)).rows[0].id, (await request(product)).rows[0].id];
+    for (const id of ids) await db.query("select public.order_requested_part($1,$2,'Fornecedor teste')",[id,product]);
+    const invoice = {
+      p_request_id:"94949494-9494-4494-8494-949494949494", p_source:"manual", p_access_key:null,
+      p_supplier_name:"Fornecedor teste", p_supplier_document:"12345678909", p_invoice_number:"22",
+      p_invoice_series:"1", p_issue_date:"2026-12-31", invoice_total:"45.00",
+      p_items:ids.map((id,i)=>({part_id:id,previous:0,description:"Produto teste",supplier_code:"TESTE",
+        commercial_unit:"UN",quantity:i ? "1":"3",unit_cost:"10.00",conversion_factor:"1",product_id:product,new_product:null})),
+    };
+    const payment = {mode:"installments",method:"Boleto",paid_on:null,freight:"5.00",discount:"0",extra:"0",
+      installments:[{amount:"22.50",due_date:"2027-01-31"},{amount:"22.50",due_date:"2027-02-28"}]};
+    const post = async (payload) => (await db.query("select public.confirm_part_invoice($1,$2,$3) as result",
+      [payload.p_request_id,JSON.stringify(payload),JSON.stringify(payment)])).rows[0].result;
+    await assert.rejects(post({...invoice,invoice_total:"45.01"}),/total calculado/i);
+    const stale = structuredClone(invoice);
+    stale.p_items[1].previous = 1;
+    await assert.rejects(post(stale),/solicitação mudou/i);
+    assert.equal(await stock(), stockBefore + 3);
+    const result = await post(invoice);
+    assert.equal(result.already_created,false);
+    assert.equal((await post(invoice)).already_created,true);
+    assert.equal(await stock(), stockBefore + 7);
+    assert.equal((await db.query("select cost_price::int as cost from public.products where id=$1",[product])).rows[0].cost,10);
+    assert.deepEqual((await db.query(`select status,received_quantity,unit_cost::int from public.work_order_parts
+      where id=any($1::uuid[]) order by received_quantity`,[ids])).rows,[
+      {status:"ordered",received_quantity:1,unit_cost:10},{status:"received",received_quantity:3,unit_cost:10}]);
+    assert.deepEqual((await db.query(`select count(*)::int as installments,sum(amount)::int as amount
+      from public.finance_entries where source_type='purchase' and source_id=$1`,[result.receipt_id])).rows[0],
+      {installments:2,amount:45});
+    assert.equal((await db.query("select count(*)::int as n from public.work_order_part_receipts where purchase_receipt_id=$1",[result.receipt_id])).rows[0].n,2);
+    const delivered = (await db.query("select id from public.work_order_part_receipts where part_id=$1",[ids[0]])).rows[0].id;
+    const vendor = (await db.query("select supplier_id from public.purchase_receipts where id=$1",[result.receipt_id])).rows[0].supplier_id;
+    const reserve = (id,qty,send=false) => db.query("select public.start_supplier_return($1,$2,$3,$4,'Não utilizada',$5)",[id,delivered,vendor,qty,send]);
+    const one = crypto.randomUUID(),two=crypto.randomUUID(),three=crypto.randomUUID();
+    const processReturns = (keys,action) => db.query("select public.process_supplier_returns($1,$2,'Teste')",[keys,action]);
+    const record = (kind,id,value) => db.query("select public.record_supplier_credit(gen_random_uuid(),$1,$2,$3,$4,current_date,'Conferido',null)",[vendor,kind,id,value]);
+    const balance = async () => (await db.query("select coalesce(sum(amount),0)::int as n from public.supplier_credit_moves where supplier_id=$1",[vendor])).rows[0].n;
+    const before = await stock();
+    await reserve(one,1);
+    await reserve(two,1);
+    assert.equal(await stock(),before);
+    assert.equal((await db.query("select return_reserved as n from public.products where id=$1",[product])).rows[0].n,2);
+    await db.exec("reset role");
+    await assert.rejects(db.query("update public.products set stock=1 where id=$1",[product]),/check constraint/i);
+    await db.exec("set role authenticated");
+    await assert.rejects(reserve(three,2),/saldo/i);
+    await assert.rejects(record("credit",one,10),/devolução/i);
+    await processReturns([one,two],"send");
+    await assert.rejects(processReturns([one],"send"),/situação/i);
+    await reserve(three,1,true);
+    assert.equal(await stock(),before-3);
+    await processReturns([three],"reject");
+    await processReturns([three],"restore");
+    assert.equal(await stock(),before-2);
+    await db.query("select set_config('test.user_id',$1,false)",[staff]);
+    await assert.rejects(record("credit",one,10),/permissão/i);
+    await db.query("select set_config('test.user_id',$1,false)",[admin]);
+    await record("credit",one,10);
+    await assert.rejects(record("credit",one,10),/devolução/i);
+    await record("credit",two,8);
+    await record("opening",null,12);
+    assert.equal(await balance(),30);
+    await assert.rejects(record("adjustment",null,-31),/insuficiente/i);
+    const purchase = async (id,number,cost,credit) => {
+      const net=cost-credit;
+      const payload={...invoice,p_request_id:id,p_invoice_number:number,p_items:[{...invoice.p_items[0],quantity:"1",unit_cost:String(cost)}]};
+      return (await db.query("select public.confirm_manual_purchase($1,$2,$3) as value",[id,JSON.stringify(payload),
+        JSON.stringify({...payment,mode:net?"installments":"credit",freight:"0",supplier_credit:String(credit),
+          installments:net?[{amount:String(net),due_date:"2027-02-01"}]:[]})])).rows[0].value;
+    };
+    const key=crypto.randomUUID();
+    const full=await purchase(key,"23",20,20);
+    assert.equal((await purchase(key,"23",20,20)).already_created,true);
+    assert.equal(await balance(),10);
+    assert.equal((await db.query("select count(*)::int as n from public.finance_entries where source_id=$1",[full.receipt_id])).rows[0].n,0);
+    await assert.rejects(purchase(crypto.randomUUID(),"24",25,11),/insuficiente/i);
+    const partial=await purchase(crypto.randomUUID(),"24",25,10);
+    assert.equal(await balance(),0);
+    assert.equal((await db.query("select amount::int as n from public.finance_entries where source_id=$1",[partial.receipt_id])).rows[0].n,15);
+    assert.equal(await stock(),before);
+    const unused = crypto.randomUUID();
+    await reserve(unused,1);
+    await processReturns([unused],"cancel");
+    assert.equal((await db.query("select return_reserved as n from public.products where id=$1",[product])).rows[0].n,0);
   } finally {
     await db.close();
   }
