@@ -150,6 +150,36 @@ test("finance drafts preserve real sales and work-order migrations and their per
     await db.exec("reset role");
     assert.equal((await db.query("select stock from public.products where id=$1", [product])).rows[0].stock, stockBefore);
     assert.equal((await db.query("select count(*)::int as total from public.purchase_receipt_items where receipt_id=$1", [receipt])).rows[0].total, 1);
+    await db.exec("set role authenticated");
+    const request = (id) => db.query(`insert into public.work_order_parts
+      (work_order_id,product_id,description,quantity,created_by) values ($1,$2,'Tela',3,$3) returning id`, [order,id,admin]);
+    await assert.rejects(request(null), /work_order_part_catalog/);
+    await assert.rejects(db.query(`insert into public.work_order_items(work_order_id,item_type,description,quantity,created_by)
+      values ($1,'part','Sem cadastro',1,$2)`, [order,admin]), /work_order_item_catalog/);
+    const part = (await request(product)).rows[0].id;
+    const receive = (previous, qty, amount, due = null) => db.query(
+      "select public.receive_requested_part($1,$2,$3,$4,$5,$6)", [part,product,previous,qty,amount,due]);
+    const stock = async () => (await db.query("select stock from public.products where id=$1",[product])).rows[0].stock;
+    await assert.rejects(receive(0,1,30), /pedido/i);
+    await assert.rejects(db.query("update public.work_order_parts set status='received' where id=$1",[part]), /permission denied/);
+    await db.query("select public.order_requested_part($1,$2,'Fornecedor')",[part,product]);
+    assert.equal(await stock(), stockBefore);
+    await assert.rejects(receive(0,4,30), /quantidade/i);
+    await assert.rejects(receive(0,1,0), /valor/i);
+    await receive(0,1,30);
+    await assert.rejects(receive(0,1,30), /pedido/i);
+    await db.query("select set_config('test.user_id',$1,false)", [staff]);
+    await assert.rejects(receive(1,2,61,"2027-02-01"), /permissão/i);
+    assert.equal(await stock(), stockBefore + 1);
+    await db.query("select set_config('test.user_id',$1,false)", [admin]);
+    await receive(1,2,61,"2027-02-01");
+    await assert.rejects(receive(1,2,61,"2027-02-01"), /pedido/i);
+    assert.equal(await stock(), stockBefore + 3);
+    assert.deepEqual((await db.query("select status,received_quantity,received_amount::int from public.work_order_parts where id=$1",[part])).rows[0],
+      {status:"received",received_quantity:3,received_amount:91});
+    assert.deepEqual((await db.query(`select count(*)::int as receipts, count(f.id)::int as payables, sum(f.amount)::int as amount
+      from public.work_order_part_receipts r left join public.finance_entries f on f.id=r.finance_entry_id
+      where r.part_id=$1`,[part])).rows[0], {receipts:2,payables:1,amount:61});
   } finally {
     await db.close();
   }

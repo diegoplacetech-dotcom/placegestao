@@ -117,6 +117,11 @@ td strong{color:#393e50;font-size:11px;font-weight:600}
 .settings-list p{margin:0;color:#73798a;font-size:11px;line-height:1.6}
 .company-settings{margin-bottom:16px}
 .company-settings-content{display:grid;gap:12px;padding:20px}
+.part-tabs{margin:12px 18px;font-size:12px;flex-wrap:wrap}
+.part-list{max-height:360px;overflow:auto}
+.part-dialog{white-space:normal;text-align:left;font-size:13px;color:#34384d}
+.part-dialog .modal-card .part-check{display:flex;align-items:center;gap:8px}
+.part-dialog .modal-card .part-check input{width:16px;height:16px;flex:none}
 .company-logo{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:16px;border:1px solid #e7e9ef;border-radius:10px}
 .company-logo>div:last-child{flex:1 1 260px;min-width:0}
 .company-logo h3{margin:0;font-size:14px}

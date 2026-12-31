@@ -18,6 +18,7 @@ import { formatPostalCode, lookupPostalCode, PostalAddress } from "./postal-code
 import { CustomerSearchField, matchesCustomer } from "./customer-search";
 import { lookupCompany } from "./company-lookup";
 import { CompanySettings } from "./CompanySettings";
+import { PartPurchases } from "./PartPurchases";
 import { printReceipt, receiptDate } from "./Receipt";
 
 declare global {
@@ -221,7 +222,7 @@ function App() {
   const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
   const [productSearch, setProductSearch] = useState("");
   const productSearchRef = useRef<HTMLInputElement>(null);
-  const purchaseProductCreated = useRef<((product: PurchaseProduct) => void) | null>(null);
+  const purchaseProductCreated = useRef<((product: PurchaseProduct & { sale_price: number }) => void) | null>(null);
   const [saleCustomerId, setSaleCustomerId] = useState("");
   const [saleDocumentKind, setSaleDocumentKind] = useState<CustomerKind>("individual");
   const [saleDocument, setSaleDocument] = useState("");
@@ -924,7 +925,7 @@ function App() {
       : modal === "product"
       ? editingProduct
         ? await supabase.from("products").update(productValues).eq("id", editingProduct.id).eq("version", editingProduct.version).select("id").maybeSingle()
-        : await supabase.from("products").insert({ ...productValues, stock: page === "Compras" ? 0 : Number(values.get("stock")) }).select("id").single()
+        : await supabase.from("products").insert({ ...productValues, stock: (page === "Compras" || page === "Ordens de Serviço") ? 0 : Number(values.get("stock")) }).select("id").single()
       : await supabase.from("services").insert({
           name: String(values.get("name") ?? "").trim(),
           price: Number(values.get("price")),
@@ -951,7 +952,7 @@ function App() {
         setSaleCustomerId(result.data.id);
       }
       if (modal === "customer" && editingCustomer?.id === saleCustomerId && customerInactive) setSaleCustomerId("");
-      if (modal === "product" && page === "Compras" && !editingProduct && result.data && "id" in result.data && typeof result.data.id === "string") {
+      if (modal === "product" && (page === "Compras" || page === "Ordens de Serviço") && !editingProduct && result.data && "id" in result.data && typeof result.data.id === "string") {
         purchaseProductCreated.current?.({ ...productValues, stock: 0, id: result.data.id });
         purchaseProductCreated.current = null;
       }
@@ -1292,6 +1293,7 @@ function App() {
             </section>
           </>}
           {page === "Ordens de Serviço" && supabase && <WorkOrders
+            registerProduct={(onCreated) => { purchaseProductCreated.current = onCreated; openModal("product"); }}
             supabase={supabase}
             customers={customers}
             team={team}
@@ -1311,6 +1313,7 @@ function App() {
                 <StatCard label="Itens com estoque baixo" value={lowStock.length} icon="box" tone="amber" detail={lowStock.length ? "Precisam de atenção" : "Tudo em dia"} />
                 <StatCard label="Pessoas na equipe" value={team.length} icon="team" tone="green" detail="Acessos cadastrados" />
               </div>
+              <PartPurchases supabase={supabase} products={products} canPay={financeEnabled} refresh={() => loadData(true)} />
               <div className="dashboard-grid">
                 <section className="panel inventory-panel">
                   <div className="panel-heading"><div><h2>Atenção ao estoque</h2><p>Produtos no limite ou abaixo do mínimo</p></div><button className="text-button" onClick={() => setPage("Estoque")}>Ver estoque <Icon name="arrow" /></button></div>
@@ -1466,8 +1469,8 @@ function App() {
           <section className="form-section">
             <div className="form-section-heading"><h3>Estoque e comercial</h3><span>Unidades e valores do produto</span></div>
             <div className="customer-grid">
-              {editingProduct ? <p className="field-hint">Quantidade atual: {editingProduct.stock} {editingProduct.unit}. Alterada pelas movimentações de compras, vendas e OS.</p> : page === "Compras"
-                ? <p className="field-hint">O cadastro será salvo agora com estoque zero. Informe a quantidade na compra após salvar.</p>
+              {editingProduct ? <p className="field-hint">Quantidade atual: {editingProduct.stock} {editingProduct.unit}. Alterada pelas movimentações de compras, vendas e OS.</p> : (page === "Compras" || page === "Ordens de Serviço")
+                ? <p className="field-hint">O cadastro será salvo agora com estoque zero. A entrada será feita ao conferir o recebimento.</p>
                 : <label>Quantidade em estoque<input name="stock" type="number" required min="0" step="1" defaultValue="0" /></label>}
               <label>Estoque mínimo<input name="min_stock" type="number" required min="0" step="1" defaultValue={editingProduct?.min_stock ?? 2} /></label>
               <label>Unidade de venda<input name="unit" required maxLength={6} defaultValue={editingProduct?.unit ?? "UN"} placeholder="UN" /></label>

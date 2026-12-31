@@ -8,6 +8,7 @@ import { imeiCheckError, imeiCheckLabels, imeiCheckNotes, imeiForConsulta, ImeiC
 import { IntakeFace, intakeFaces, IntakePhotos, PatternInput } from "./WorkOrderIntake";
 import "./work-orders.css";
 import { printReceipt, receiptDate } from "./Receipt";
+import { PartAction, RequestedPart } from "./PartPurchases";
 import { orderIdentity, printThermalLabels } from "./ThermalLabels";
 
 type CustomerOption = CustomerReference;
@@ -87,20 +88,6 @@ type WorkOrderItem = {
   discount_amount: number;
   stock_applied: boolean;
   created_at: string;
-};
-type RequestedPart = {
-  id: string;
-  work_order_id: string;
-  product_id: string | null;
-  description: string;
-  supplier: string;
-  quantity: number;
-  unit_cost: number;
-  unit_price: number;
-  ordered_at: string | null;
-  expected_at: string | null;
-  received_at: string | null;
-  status: "requested" | "ordered" | "received" | "cancelled";
 };
 type WorkOrderPayment = {
   id: string;
@@ -261,6 +248,7 @@ function isOrder(value: unknown): value is WorkOrder {
 }
 
 export function WorkOrders({
+  registerProduct,
   supabase,
   customers,
   team,
@@ -278,6 +266,7 @@ export function WorkOrders({
   userId: string;
   role: string;
   refreshAppData: () => Promise<void>;
+  registerProduct: (onCreated: (product: ProductOption) => void) => void;
 }) {
   const [orders, setOrders] = useState<WorkOrder[]>([]);
   const [dashboard, setDashboard] = useState<Dashboard>({
@@ -328,6 +317,7 @@ export function WorkOrders({
   const [itemPrice, setItemPrice] = useState("0");
   const [itemDiscount, setItemDiscount] = useState("0");
   const [partDraft, setPartDraft] = useState({ product_id: "", description: "", supplier: "", quantity: "1", unit_cost: "0", unit_price: "0", expected_at: "" });
+  const [newProducts, setNewProducts] = useState<ProductOption[]>([]);
   const [paymentDraft, setPaymentDraft] = useState({ amount: "", method: "pix", installments: "1", first_due_date: "", reference: "" });
   const [customerApproval, setCustomerApproval] = useState("");
   const [deliveryPerson, setDeliveryPerson] = useState("");
@@ -412,7 +402,7 @@ export function WorkOrders({
     const [orderResult, itemResult, partResult, paymentResult, attachmentResult, eventResult, balanceResult] = await Promise.all([
       supabase.from("work_orders").select(orderColumns).eq("id", id).single(),
       supabase.from("work_order_items").select("id,work_order_id,item_type,product_id,service_id,description,quantity,unit_cost,unit_price,discount_amount,stock_applied,created_at").eq("work_order_id", id).order("created_at"),
-      supabase.from("work_order_parts").select("id,work_order_id,product_id,description,supplier,quantity,unit_cost,unit_price,ordered_at,expected_at,received_at,status").eq("work_order_id", id).order("created_at"),
+      supabase.from("work_order_parts").select("*").eq("work_order_id", id).order("created_at"),
       supabase.from("work_order_payments").select("id,work_order_id,amount,method,installments,installment_number,payment_status,due_at,paid_at,reference,received_at").eq("work_order_id", id).order("due_at", { ascending: true }),
       supabase.from("work_order_attachments").select("id,object_path,file_name,content_type,photo_stage,device_face,created_at").eq("work_order_id", id).order("created_at", { ascending: false }),
       supabase.from("work_order_events").select("id,event_type,title,details,created_at,actor_id").eq("work_order_id", id).order("created_at", { ascending: false }),
@@ -452,14 +442,18 @@ export function WorkOrders({
     setSignature(orderResult.data.delivery_signature ?? "");
     setSignatureDrawn(Boolean(orderResult.data.delivery_signature));
     setItems((itemResult.data ?? []) as WorkOrderItem[]);
-    setParts((partResult.data ?? []) as RequestedPart[]);
+    setParts((partResult.data ?? []).map((part) => ({ received_quantity: 0, received_amount: 0, ...part })) as RequestedPart[]);
     setPayments(orderPayments);
     setAttachments(withUrls);
     setEvents((eventResult.data ?? []) as WorkOrderEvent[]);
     setActiveTab("overview");
     setShowCreate(false);
+    if (selectedOrder?.id !== id) {
+      setPartDraft({ product_id: "", description: "", supplier: "", quantity: "1", unit_cost: "0", unit_price: "0", expected_at: "" });
+      setItemReference("");
+    }
     return orderResult.data;
-  }, [supabase, role]);
+  }, [supabase, role, selectedOrder?.id]);
 
   const sortedOrders = useMemo(() => [...orders].sort((a, b) => {
     const priority = priorityOrder[a.priority] - priorityOrder[b.priority];
@@ -493,6 +487,23 @@ export function WorkOrders({
   const canManageTeam = ["admin", "manager"].includes(role);
   const canViewFinance = ["admin", "manager", "finance", "sales", "staff", "attendant"].includes(role);
   const visibleTabs = detailTabs.filter(([key]) => key !== "finance" || canViewFinance);
+  const catalog = [...newProducts.filter((p) => !products.some((item) => item.id === p.id)), ...products];
+  function selectRequestedProduct(product?: ProductOption) {
+    setPartDraft((current) => ({ ...current, product_id: product?.id ?? "", description: product?.name ?? "",
+      unit_cost: String(product?.cost_price ?? 0), unit_price: String(product?.sale_price ?? 0) }));
+  }
+  function createPart(forRequest: boolean) {
+    registerProduct((product) => {
+      setNewProducts((current) => [...current, product]);
+      if (forRequest) selectRequestedProduct(product);
+      else {
+        setItemType("part");
+        setItemReference(product.id);
+        setItemCost(String(product.cost_price));
+        setItemPrice(String(product.sale_price));
+      }
+    });
+  }
   const selectableServices = quickCreatedService && !services.some(({ id }) => id === quickCreatedService.id)
     ? [...services, quickCreatedService]
     : services;
@@ -737,9 +748,9 @@ export function WorkOrders({
   async function addItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedOrder) return;
-    const product = itemType === "part" ? products.find(({ id }) => id === itemReference) : undefined;
+    const product = itemType === "part" ? catalog.find(({ id }) => id === itemReference) : undefined;
     const service = itemType === "service" ? selectableServices.find(({ id }) => id === itemReference) : undefined;
-    const description = product?.name ?? service?.name ?? itemReference.trim();
+    const description = product?.name ?? service?.name ?? "";
     if (!description) {
       showError("Selecione uma peça ou serviço para adicionar ao orçamento.");
       return;
@@ -807,11 +818,17 @@ export function WorkOrders({
 
   async function addRequestedPart(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedOrder || !partDraft.description.trim()) return;
+    if (!selectedOrder || saving) return;
+    const product = catalog.find((p) => p.id === partDraft.product_id);
+    if (!product || !Number.isInteger(Number(partDraft.quantity)) || Number(partDraft.quantity) < 1) {
+      showError("Selecione um produto do estoque e informe uma quantidade inteira.");
+      return;
+    }
+    setSaving(true);
     const { error: partError } = await supabase.from("work_order_parts").insert({
       work_order_id: selectedOrder.id,
-      product_id: partDraft.product_id || null,
-      description: partDraft.description.trim(),
+      product_id: product.id,
+      description: product.name,
       supplier: partDraft.supplier.trim(),
       quantity: Number(partDraft.quantity),
       unit_cost: Number(partDraft.unit_cost),
@@ -819,28 +836,15 @@ export function WorkOrders({
       expected_at: partDraft.expected_at ? new Date(`${partDraft.expected_at}T17:00:00`).toISOString() : null,
       created_by: userId,
     });
+    setSaving(false);
     if (partError) {
       showError(`Não foi possível cadastrar a peça solicitada: ${partError.message}`);
       return;
     }
     setPartDraft({ product_id: "", description: "", supplier: "", quantity: "1", unit_cost: "0", unit_price: "0", expected_at: "" });
-    setNotice("Peça solicitada registrada.");
+    setNotice("Solicitação registrada em Visão geral → Peças das ordens de serviço.");
     await loadOrder(selectedOrder.id);
-  }
-
-  async function updateRequestedPart(part: RequestedPart, status: RequestedPart["status"]) {
-    const patch: Partial<RequestedPart> = { status };
-    if (status === "ordered") patch.ordered_at = new Date().toISOString();
-    if (status === "received") patch.received_at = new Date().toISOString();
-    const { error: partError } = await supabase.from("work_order_parts").update(patch).eq("id", part.id);
-    if (partError) {
-      showError(`Não foi possível atualizar a peça: ${partError.message}`);
-      return;
-    }
-    setNotice(`Peça atualizada: ${status === "received" ? "recebida e adicionada ao estoque vinculado" : status}.`);
-    await loadOrder(part.work_order_id);
-    await refresh();
-    if (status === "received" && part.product_id) await refreshAppData();
+    setActiveTab("parts");
   }
 
   async function toggleStockApplied(item: WorkOrderItem) {
@@ -1190,13 +1194,14 @@ export function WorkOrders({
               </div>
               <form className="work-order-inline-form" onSubmit={(event) => void addItem(event)}>
                 <label>Tipo<select value={itemType} onChange={(event) => { setItemType(event.target.value as "service" | "part"); setItemReference(""); setItemCost("0"); setItemPrice("0"); }}><option value="service">Serviço</option><option value="part">Peça</option></select></label>
+                {itemType === "part" && <button type="button" className="button secondary" disabled={!canEdit || saving} onClick={() => createPart(false)}>+ Cadastrar produto</button>}
                 <label>{itemType === "part" ? "Peça do estoque" : "Serviço"}<select required value={itemReference} onChange={(event) => {
                   setItemReference(event.target.value);
-                  const product = products.find(({ id }) => id === event.target.value);
+                  const product = catalog.find(({ id }) => id === event.target.value);
                   const service = selectableServices.find(({ id }) => id === event.target.value);
                   if (product) { setItemCost(String(product.cost_price)); setItemPrice(String(product.sale_price)); }
                   if (service) { setItemCost("0"); setItemPrice(String(service.price)); }
-                }}><option value="">Selecione</option>{itemType === "part" ? products.map((product) => <option value={product.id} key={product.id}>{product.name} · estoque {product.stock}</option>) : selectableServices.map((service) => <option value={service.id} key={service.id}>{service.name}</option>)}</select></label>
+                }}><option value="">Selecione</option>{itemType === "part" ? catalog.map((product) => <option value={product.id} key={product.id}>{product.name} · {product.sku} · estoque {product.stock}</option>) : selectableServices.map((service) => <option value={service.id} key={service.id}>{service.name}</option>)}</select></label>
                 <label>Quantidade<input required type="number" min="0.01" step="0.01" value={itemQuantity} onChange={(event) => setItemQuantity(event.target.value)} /></label>
                 <label>Custo unitário<input required type="number" min="0" step="0.01" value={itemCost} onChange={(event) => setItemCost(event.target.value)} /></label>
                 <label>Preço unitário<input required type="number" min="0" step="0.01" value={itemPrice} onChange={(event) => setItemPrice(event.target.value)} /></label>
@@ -1208,23 +1213,38 @@ export function WorkOrders({
             {activeTab === "parts" && <div className="work-order-estimate">
               <h3>Peças solicitadas a fornecedores</h3>
               <div className="table-wrap"><table><thead><tr><th>PEÇA</th><th>FORNECEDOR</th><th>QTD.</th><th>CUSTO</th><th>PREVISÃO</th><th>STATUS</th><th>AÇÃO</th></tr></thead><tbody>
-                {parts.map((part) => <tr key={part.id}><td>{part.description}</td><td>{part.supplier || "—"}</td><td>{part.quantity}</td><td>{brl(part.unit_cost * part.quantity)}</td><td>{dateTime(part.expected_at)}</td><td>{part.status === "requested" ? "Solicitada" : part.status === "ordered" ? "Pedido feito" : part.status === "received" ? "Recebida" : "Cancelada"}{part.expected_at && new Date(part.expected_at) < new Date() && !["received", "cancelled"].includes(part.status) && <span className="work-order-overdue"> · atrasada</span>}</td><td>{part.status === "requested" && <button className="text-button" type="button" onClick={() => void updateRequestedPart(part, "ordered")}>Marcar pedido</button>}{part.status === "ordered" && <button className="text-button" type="button" onClick={() => void updateRequestedPart(part, "received")}>Receber e somar estoque</button>}</td></tr>)}
+                {parts.map((part) => <tr key={part.id}>
+                  <td>{part.description}</td><td>{part.supplier || "—"}</td><td>{part.quantity}</td>
+                  <td>{brl(part.received_quantity ? part.received_amount : part.unit_cost * part.quantity)}
+                    <small className="cell-sub">{part.received_quantity ? "Conferido" : "Previsto"}</small></td>
+                  <td>{dateTime(part.expected_at)}</td>
+                  <td>{part.status === "requested" ? "A comprar" : part.status === "ordered" ? `Recebidas ${part.received_quantity} de ${part.quantity}` : part.status === "received" ? "Recebida" : "Cancelada"}
+                    {part.expected_at && new Date(part.expected_at) < new Date() && !["received", "cancelled"].includes(part.status) && <span className="work-order-overdue"> · atrasada</span>}</td>
+                  <td><PartAction part={part} os={selectedOrder.os_number} supabase={supabase} products={catalog}
+                    canPay={import.meta.env.VITE_FINANCE_DRAFT === "true" && ["admin","manager","finance"].includes(role)}
+                    refresh={async () => {
+                      await loadOrder(part.work_order_id);
+                      setActiveTab("parts");
+                      await Promise.all([refresh(), refreshAppData()]);
+                      setNotice(part.status === "requested" ? "Compra registrada." : "Entrada confirmada e estoque atualizado.");
+                    }} /></td>
+                </tr>)}
                 {!parts.length && <tr><td colSpan={7}>Nenhuma peça solicitada.</td></tr>}
               </tbody></table></div>
               <form className="work-order-inline-form" onSubmit={(event) => void addRequestedPart(event)}>
-                <label>Vincular ao estoque<select value={partDraft.product_id} onChange={(event) => {
-                  const product = products.find(({ id }) => id === event.target.value);
-                  setPartDraft({ ...partDraft, product_id: product?.id ?? "", description: product?.name ?? partDraft.description, unit_cost: product ? String(product.cost_price) : partDraft.unit_cost, unit_price: product ? String(product.sale_price) : partDraft.unit_price });
-                }}><option value="">Não vincular</option>{products.map((product) => <option value={product.id} key={product.id}>{product.name} · estoque {product.stock}</option>)}</select></label>
-                <label>Descrição<input required value={partDraft.description} onChange={(event) => setPartDraft({ ...partDraft, description: event.target.value })} /></label>
+                <label>Produto do estoque<select required value={partDraft.product_id} onChange={(event) =>
+                  selectRequestedProduct(catalog.find(({ id }) => id === event.target.value))}>
+                  <option value="">Selecione o produto</option>{catalog.map((product) => <option value={product.id} key={product.id}>{product.name} · {product.sku} · estoque {product.stock}</option>)}
+                </select></label>
+                <button type="button" className="button secondary" disabled={!canEdit || saving} onClick={() => createPart(true)}>+ Cadastrar produto</button>
                 <label>Fornecedor<input value={partDraft.supplier} onChange={(event) => setPartDraft({ ...partDraft, supplier: event.target.value })} /></label>
-                <label>Quantidade<input type="number" required min="0.01" step="0.01" value={partDraft.quantity} onChange={(event) => setPartDraft({ ...partDraft, quantity: event.target.value })} /></label>
+                <label>Quantidade<input type="number" required min="1" step="1" value={partDraft.quantity} onChange={(event) => setPartDraft({ ...partDraft, quantity: event.target.value })} /></label>
                 <label>Custo unitário<input type="number" required min="0" step="0.01" value={partDraft.unit_cost} onChange={(event) => setPartDraft({ ...partDraft, unit_cost: event.target.value })} /></label>
                 <label>Preço unitário<input type="number" required min="0" step="0.01" value={partDraft.unit_price} onChange={(event) => setPartDraft({ ...partDraft, unit_price: event.target.value })} /></label>
                 <label>Previsão<input type="date" value={partDraft.expected_at} onChange={(event) => setPartDraft({ ...partDraft, expected_at: event.target.value })} /></label>
-                <button className="button primary" type="submit" disabled={!canEdit}>Solicitar peça</button>
+                <button className="button primary" type="submit" disabled={!canEdit || saving}>Solicitar peça</button>
               </form>
-              <p className="field-hint">O recebimento soma a quantidade ao estoque do produto associado quando a peça vier vinculada a um item cadastrado.</p>
+              <p className="field-hint">Acompanhe os pedidos na Visão geral. A conferência dá entrada no estoque. Para usar a peça, adicione-a ao orçamento e faça a baixa.</p>
             </div>}
 
             {activeTab === "photos" && <div className="work-order-photos">
