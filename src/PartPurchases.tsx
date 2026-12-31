@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAll } from "./customer-history";
 import { financeMoney, financeToday } from "./finance-ui";
 import { parseMoney } from "./finance";
+import { PartReport } from "./PartReport";
 
 const partFields = "id,work_order_id,product_id,description,supplier,quantity,unit_cost,unit_price,ordered_at,expected_at,received_at,status,received_quantity,received_amount";
 export type RequestedPart = {
@@ -115,6 +116,7 @@ export function PartPurchases({ supabase, products, canPay, refresh }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [report, setReport] = useState(false);
   const sequence = useRef(0);
   const load = useCallback(async () => {
     const current = ++sequence.current;
@@ -125,7 +127,7 @@ export function PartPurchases({ supabase, products, canPay, refresh }: Props) {
         .select(partFields + ",work_orders!inner(os_number,customer_name)")
         .in("status", ["requested", "ordered"]).order("created_at").order("id").range(start, end)
         .returns<QueueRow[]>());
-      if (current === sequence.current) setRows(data);
+      if (current === sequence.current) { setRows(data); return true; }
     } catch (issue) {
       if (current === sequence.current) setError(issue instanceof Error && /received_quantity|received_amount/.test(issue.message)
         ? "A conferência de peças aguarda a atualização do banco de dados." : "Não foi possível consultar as peças. Tente atualizar a lista.");
@@ -138,7 +140,11 @@ export function PartPurchases({ supabase, products, canPay, refresh }: Props) {
       <button type="button" className="text-button" disabled={loading} onClick={() => { setNotice(""); void load(); }}>Atualizar</button></div>
     <div className="purchase-actions part-tabs">{(["requested","ordered"] as const).map((status) =>
       <button type="button" aria-pressed={tab === status} key={status} className={"button " + (tab === status ? "primary" : "secondary")}
-        onClick={() => { setNotice(""); setTab(status); }}>{status === "requested" ? "A comprar" : "A conferir"} ({rows.filter((r) => r.status === status).length})</button>)}</div>
+        onClick={() => { setNotice(""); setTab(status); }}>{status === "requested" ? "A comprar" : "A conferir"} ({rows.filter((r) => r.status === status).length})</button>)}
+      {tab === "requested" && <button type="button" className="button secondary" disabled={loading || !!error || !visible.length}
+        onClick={async () => { if (await load()) setReport(true); }}>Gerar relatório de peças</button>}
+    </div>
+    {report && !loading && !error && <PartReport rows={visible} products={products} supabase={supabase} close={() => setReport(false)} />}
     {notice && <div className="alert success" role="status">{notice}</div>}
     {error ? <div className="alert error">{error}</div> : loading ? <p className="part-tabs">Carregando peças…</p> :
       !visible.length ? <p className="part-tabs">{tab === "requested" ? "Nenhuma peça aguardando compra." : "Nenhuma entrega pendente."}</p> :
