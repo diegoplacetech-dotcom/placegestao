@@ -7,6 +7,7 @@ import { mergeWorkOrderBalances } from "./finance";
 import { imeiCheckError, imeiCheckLabels, imeiCheckNotes, imeiForConsulta, ImeiCheckStatus } from "./imei-check";
 import { IntakeFace, intakeFaces, IntakePhotos, PatternInput } from "./WorkOrderIntake";
 import "./work-orders.css";
+import { printReceipt, receiptDate } from "./Receipt";
 
 type CustomerOption = CustomerReference;
 type TeamOption = { id: string; full_name: string; role: string };
@@ -996,12 +997,69 @@ export function WorkOrders({
     window.open(`https://wa.me/${phone.startsWith("55") ? phone : `55${phone}`}?text=${encodeURIComponent(message)}`, "_blank", "noopener,noreferrer");
   }
 
-  function showPrintDocument(kind: string) {
-    setPrintDocument(kind);
-    window.setTimeout(() => {
-      window.print();
-      setPrintDocument("");
-    }, 100);
+  async function showPrintDocument(kind: string) {
+    if (kind === "thermal-label" || kind === "label") {
+      setPrintDocument(kind);
+      window.setTimeout(() => {
+        window.print();
+        setPrintDocument("");
+      }, 100);
+      return;
+    }
+    const order = selectedOrder;
+    if (!order) return;
+    const number = String(order.os_number).padStart(3, "0");
+    const intake = kind === "entry" || kind === "order";
+    const titles: Record<string, string> = {
+      entry: "Comprovante de entrada", order: "Ordem de serviço", estimate: "Orçamento",
+      report: "Laudo técnico", delivery: "Comprovante de entrega", warranty: "Termo de garantia",
+    };
+    try {
+      const qr = await QRCode.toDataURL(JSON.stringify({
+        app: "Placetech", type: "work_order", os_number: order.os_number, id: order.id,
+      }), { width: 480, margin: 3, errorCorrectionLevel: "M" });
+      await printReceipt(supabase, <>
+        <section className="center">
+          <h1>{kind === "entry" ? "Ordem de serviço" : titles[kind]}</h1>
+          <h2>{intake ? "Nº" : "OS nº"} {number}</h2>
+          {kind === "entry" && <strong>Comprovante de entrada</strong>}
+        </section>
+        <section><strong>Entrada {receiptDate(order.created_at)}</strong>
+          <p>Prazo previsto {receiptDate(order.due_at)}</p></section>
+        <section><h3>Cliente</h3><strong>{order.customer_name}</strong><p>{order.customer_phone}</p></section>
+        <section><h3>Equipamento</h3>
+          <strong>{[order.device_type, order.brand, order.model].filter(Boolean).join(" ")}</strong>
+          {order.color && <p>Cor {order.color}</p>}
+          {intake && <><p>Acessórios {order.accessories.join(", ") || "Nenhum"}</p>
+            <p>Condição física {order.physical_condition.join(", ") || "Não informada"}</p></>}
+          <p className="issue"><strong>Defeito informado</strong></p><p>{order.reported_issue}</p>
+        </section>
+        {intake && <section><h3>Autorizações</h3>
+          <p>Diagnóstico {order.customer_authorizations.diagnosis ? "autorizado" : <strong>NÃO autorizado</strong>}</p>
+          <p>Acesso a dados {order.customer_authorizations.data_access ? "autorizado" : <strong>NÃO autorizado</strong>}</p>
+        </section>}
+        {(kind === "estimate" || kind === "order") && <section><h3>Itens e serviços</h3>
+          {items.map((item) => <div className="amount line" key={item.id}><span>{item.quantity} × {item.description}</span>
+            <strong>{brl(Math.max(0, item.quantity * item.unit_price - item.discount_amount))}</strong></div>)}
+          <strong>Total {brl(estimateTotal)}</strong></section>}
+        {kind === "report" && <><section><h3>Diagnóstico</h3><p>{order.no_repair_diagnosis}</p></section>
+          <section><h3>Testes realizados</h3><p>{order.no_repair_tests}</p></section>
+          <section><h3>Motivo</h3><p>{order.no_repair_reason}</p></section>
+          <section><h3>Conclusão</h3><p>{order.no_repair_conclusion}</p></section></>}
+        {kind === "warranty" && <section><h3>Serviço realizado</h3><p>{order.completion_description}</p>
+          <p>Garantia de {order.warranty_months ?? 0} meses</p></section>}
+        {kind === "delivery" && <section><p>Retirado por {order.delivered_to || deliveryPerson}</p>
+          {order.delivery_signature?.startsWith("data:image/") && <img className="signed" src={order.delivery_signature} alt="Assinatura digital da retirada" />}
+          <p>Acessórios conferidos {order.delivery_accessories.join(", ")}</p></section>}
+        <section className="center line"><img className="qr" src={qr} alt="QR de identificação" />
+          <strong>Identificação da OS nº {number}</strong></section>
+        {trackingQr && <div className="center line"><img className="qr" src={trackingQr} alt="QR de acompanhamento" />Acompanhe sua OS</div>}
+        {intake && <div className="line"><div className="signature">Assinatura do cliente</div>
+          <div className="signature">Responsável pela entrada</div></div>}
+      </>);
+    } catch (issue) {
+      showError(issue instanceof Error ? issue.message : "Não foi possível imprimir o documento.");
+    }
   }
 
   function displayOrder(order: WorkOrder) {
@@ -1236,19 +1294,7 @@ export function WorkOrders({
               <h1>OS #{selectedOrder.os_number}</h1>
               <p>{selectedOrder.customer_name}</p>
               <p>{[selectedOrder.device_type, selectedOrder.brand, selectedOrder.model].filter(Boolean).join(" · ")}</p>
-            </> : <>
-              <header><span className="eyebrow">PLACETECH SOLUÇÕES EM TECNOLOGIA</span><h1>{printDocument === "report" ? "Laudo técnico" : printDocument === "estimate" ? "Orçamento" : printDocument === "warranty" ? "Termo de garantia" : printDocument === "delivery" ? "Comprovante de entrega" : printDocument === "entry" ? "Comprovante de entrada" : "Ordem de serviço"}</h1><h2>OS #{selectedOrder.os_number}</h2></header>
-              <p><strong>Cliente:</strong> {selectedOrder.customer_name} · {selectedOrder.customer_phone}</p><p><strong>Equipamento:</strong> {[selectedOrder.device_type, selectedOrder.brand, selectedOrder.model, selectedOrder.color].filter(Boolean).join(" · ")}</p><p><strong>Defeito informado:</strong> {selectedOrder.reported_issue}</p>
-              {(printDocument === "estimate" || printDocument === "order") && <><h3>Itens e serviços</h3>{items.map((item) => <p key={item.id}>{item.description} × {item.quantity}: {brl(Math.max(0, item.quantity * item.unit_price - item.discount_amount))}</p>)}<h2>Total: {brl(estimateTotal)}</h2></>}
-              {printDocument === "report" && <><h3>Diagnóstico</h3><p>{selectedOrder.no_repair_diagnosis}</p><h3>Testes realizados</h3><p>{selectedOrder.no_repair_tests}</p><h3>Motivo</h3><p>{selectedOrder.no_repair_reason}</p><h3>Conclusão</h3><p>{selectedOrder.no_repair_conclusion}</p></>}
-              {(printDocument === "order" || printDocument === "entry") && <><h3>Acessórios</h3><p>{selectedOrder.accessories.join(", ") || "Nenhum"}</p><h3>Condição física</h3><p>{selectedOrder.physical_condition.join(", ") || "Não informado"}</p><h3>Autorização</h3><p>Diagnóstico: {selectedOrder.customer_authorizations.diagnosis ? "autorizado" : "não autorizado"}; acesso a dados: {selectedOrder.customer_authorizations.data_access ? "autorizado" : "não autorizado"}</p></>}
-              {printDocument === "warranty" && <><h3>Serviço realizado</h3><p>{selectedOrder.completion_description}</p><p>Garantia: {selectedOrder.warranty_months ?? 0} meses</p></>}
-              {printDocument === "delivery" && <><p>Retirado por: {selectedOrder.delivered_to || deliveryPerson}</p>{selectedOrder.delivery_signature?.startsWith("data:image/") && <img className="work-order-print-signature" src={selectedOrder.delivery_signature} alt="Assinatura digital da retirada" />}<p>Acessórios conferidos: {selectedOrder.delivery_accessories.join(", ")}</p></>}
-              {printDocument === "entry" && <><p><strong>Entrada:</strong> {dateTime(selectedOrder.created_at)}</p><h3>Prazo previsto</h3><p>{dateTime(selectedOrder.due_at)}</p></>}
-              {orderQr && <div className="work-order-print-tracking"><img className="work-order-print-qr" src={orderQr} alt={`QR Code de identificação da OS ${selectedOrder.os_number}`} /><span>QR Code de identificação da OS #{selectedOrder.os_number}</span></div>}
-              {trackingQr && <div className="work-order-print-tracking"><img className="work-order-print-qr" src={trackingQr} alt="QR Code para acompanhamento" /><span>Acompanhe a OS pelo QR Code</span></div>}
-              <footer>Placetech Soluções em Tecnologia · Documento gerado em {dateTime(new Date().toISOString())}</footer>
-            </>}
+            </> : null}
           </div>}
         </section>
       ) : showCreate ? (

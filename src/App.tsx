@@ -18,6 +18,7 @@ import { formatPostalCode, lookupPostalCode, PostalAddress } from "./postal-code
 import { CustomerSearchField, matchesCustomer } from "./customer-search";
 import { lookupCompany } from "./company-lookup";
 import { CompanySettings } from "./CompanySettings";
+import { printReceipt, receiptDate } from "./Receipt";
 
 declare global {
   interface ImportMetaEnv {
@@ -1040,6 +1041,30 @@ function App() {
     Configurações: "Centralize as futuras configurações dos módulos da loja.",
   };
 
+  async function printSale(sale: Sale) {
+    if (!supabase) return;
+    setSaleError("");
+    try {
+      const { data, error } = await supabase.from("sale_items").select("id,product_name,quantity,unit_price,line_total")
+        .eq("sale_id", sale.id).order("created_at").order("id");
+      if (error || !data?.length) throw new Error("Não foi possível consultar os itens da venda.");
+      await printReceipt(supabase, <>
+        <section className="center"><h1>Comprovante de venda</h1><h2>Nº {sale.sale_number}</h2>
+          <strong>SEM VALOR FISCAL</strong>
+          {sale.sale_type === "nfce" && <p>NFC-e • {nfceStatusName(sale.nfce_status)}</p>}
+        </section>
+        <section><p>{receiptDate(sale.created_at)}</p><strong>{sale.customer_name || "Consumidor"}</strong></section>
+        <section><h3>Produtos</h3>{data.map((item) => <div className="line" key={item.id}>
+          <p>{item.product_name}</p><div className="amount"><span>{item.quantity} × {formatCurrency(item.unit_price)}</span>
+            <strong>{formatCurrency(item.line_total)}</strong></div></div>)}</section>
+        <section><div className="amount"><strong>Total</strong><strong>{formatCurrency(sale.total_amount)}</strong></div>
+          <p>Pagamento • {paymentStatusName(sale.payment_status)}</p></section>
+      </>);
+    } catch (issue) {
+      setSaleError(issue instanceof Error ? issue.message : "Não foi possível imprimir a venda.");
+    }
+  }
+
   const salesCheckout = (saleType: "pdv" | "nfce") => (
     <>
       {saleType === "nfce" && <div className="alert error sales-fiscal-warning">
@@ -1173,21 +1198,22 @@ function App() {
         </section>
       </div>
 
-      {saleType === "nfce" && <div className="sales-followup-grid">
+      <div className={saleType === "nfce" ? "sales-followup-grid" : undefined}>
         <section className="panel data-panel">
-          <div className="panel-heading"><div><h2>Vendas NFC-e</h2><p>Vendas fiscais e estado atual da integração.</p></div></div>
-          {sales.filter((sale) => sale.sale_type === "nfce").length === 0
+          <div className="panel-heading"><div><h2>Vendas {saleType === "nfce" ? "NFC-e" : "PDV"}</h2><p>Comprovantes de venda sem valor fiscal.</p></div></div>
+          {!sales.some((sale) => sale.sale_type === saleType)
             ? <EmptyState title="Nenhuma venda registrada" detail="As vendas concluídas aparecerão aqui." />
-            : <div className="table-wrap"><table><thead><tr><th>VENDA</th><th>CLIENTE</th><th>TOTAL</th><th>PAGAMENTO</th><th>STATUS NFC-e</th><th>DATA</th></tr></thead><tbody>
-              {sales.filter((sale) => sale.sale_type === "nfce").map((sale) => <tr key={sale.id}>
+            : <div className="table-wrap"><table><thead><tr><th>VENDA</th><th>CLIENTE</th><th>TOTAL</th><th>PAGAMENTO</th>{saleType === "nfce" && <th>STATUS NFC-e</th>}<th>DATA</th><th>COMPROVANTE</th></tr></thead><tbody>
+              {sales.filter((sale) => sale.sale_type === saleType).map((sale) => <tr key={sale.id}>
                 <td><strong>#{sale.sale_number}</strong></td><td>{sale.customer_name || "Consumidor"}</td><td>{formatCurrency(sale.total_amount)}</td>
                 <td><span className="badge neutral">{paymentStatusName(sale.payment_status)}</span></td>
-                <td><span className="badge warning">{nfceStatusName(sale.nfce_status)}</span></td>
+                {saleType === "nfce" && <td><span className="badge warning">{nfceStatusName(sale.nfce_status)}</span></td>}
                 <td>{new Intl.DateTimeFormat("pt-BR").format(new Date(sale.created_at))}</td>
+                <td><button type="button" className="text-button" onClick={() => void printSale(sale)}>Imprimir 80 mm</button></td>
               </tr>)}
             </tbody></table></div>}
         </section>
-        <section className="panel data-panel">
+        {saleType === "nfce" && <section className="panel data-panel">
           <div className="panel-heading"><div><h2>Contas a receber <span className="heading-count">{receivables.length}</span></h2><p>Parcelas pendentes de boleto e venda fiada.</p></div></div>
           {receivablesAvailable === null ? <p className="field-hint">Carregando parcelas…</p> : !receivablesAvailable ? <p className="field-hint">Não foi possível carregar os saldos das parcelas.</p> : receivables.length === 0
             ? <EmptyState title="Sem parcelas pendentes" detail="Vendas a prazo aparecerão aqui para acompanhamento e baixa manual do recebimento." />
@@ -1201,8 +1227,8 @@ function App() {
                     : <button type="button" className="text-button" onClick={() => void handleReceiveInstallment(receivable.id)}>Confirmar recebimento</button>}</td>
               </tr>)}
             </tbody></table></div>}
-        </section>
-      </div>}
+        </section>}
+      </div>
     </>
   );
 
