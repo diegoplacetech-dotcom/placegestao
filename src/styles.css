@@ -117,6 +117,13 @@ td strong{color:#393e50;font-size:11px;font-weight:600}
 .settings-list p{margin:0;color:#73798a;font-size:11px;line-height:1.6}
 .company-settings{margin-bottom:16px}
 .company-settings-content{display:grid;gap:12px;padding:20px}
+.company-logo{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:16px;border:1px solid #e7e9ef;border-radius:10px}
+.company-logo>div:last-child{flex:1 1 260px;min-width:0}
+.company-logo h3{margin:0;font-size:14px}
+.company-logo p{font-size:12px;line-height:1.5;margin:6px 0 12px}
+.company-logo-preview{display:grid;place-items:center;width:150px;height:92px;background:#fafbfe;border:1px dashed #c9cee1;border-radius:8px;color:#656b82;font-size:12px}
+.company-logo-preview img{width:138px;height:80px;object-fit:contain}
+.company-logo .purchase-actions{flex-wrap:wrap}
 .company-settings-content>p{margin:0;color:#73798a;font-size:11px;line-height:1.6}
 .company-settings-content>.company-settings-warning{color:#865916;background:#fff8e9;border:1px solid #f5dfb3;border-radius:6px;padding:10px}
 .company-fields{display:grid;gap:16px;border:0;margin:0;padding:0;min-width:0}

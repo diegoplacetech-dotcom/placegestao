@@ -4,6 +4,7 @@ import { CompanyDetails, lookupCompany } from "./company-lookup";
 import { documentDigits, formatTaxId, isValidCnpj, normalizeTaxId } from "./customer-document";
 import { fetchAll } from "./customer-history";
 import { formatPostalCode } from "./postal-code";
+import { CompanyLogo } from "./CompanyLogo";
 
 type Establishment = {
   id: string;
@@ -255,6 +256,7 @@ export function CompanySettings({ supabase, canEdit }: { supabase: SupabaseClien
     <section className="panel data-panel company-settings">
       <div className="panel-heading"><div><h2>Dados da empresa</h2><p>Cadastre uma matriz e, quando necessário, suas filiais.</p></div></div>
       <div className="company-settings-content">
+        <CompanyLogo supabase={supabase} canEdit={canEdit} />
         <p className="company-settings-warning">Matriz e filiais ainda não têm estoques ou operações separados. Este cadastro não calcula tributos nem emite NF-e, NFC-e ou NFS-e.</p>
         <p>Os regimes são informados manualmente; a consulta do CNPJ não confirma opções tributárias. Confira os dados e a vigência com a contabilidade.</p>
         {notice && <div className="alert success" role="status">{notice}</div>}

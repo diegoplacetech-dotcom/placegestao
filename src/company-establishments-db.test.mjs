@@ -23,9 +23,16 @@ test("company registrations enforce permissions, hierarchy, unique headquarters 
     const taxSql = await readFile(new URL("../supabase/migrations/20261228120000_require_customer_tax_id.sql", import.meta.url), "utf8");
     await db.exec(taxSql.slice(0, taxSql.indexOf("\ndo $$")));
     await db.exec(await readFile(new URL("../supabase/migrations/20261230200000_company_establishments.sql", import.meta.url), "utf8"));
+    await db.exec(await readFile(new URL("../supabase/migrations/20261231120000_company_logo.sql", import.meta.url), "utf8"));
     await db.exec("set role authenticated");
+    const logo = "data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA";
+    const updateLogo = (image) => db.query("update public.company_logo set image=$1 where id=1 returning image", [image]);
+    assert.equal((await updateLogo(logo)).rows.length, 0);
     await assert.rejects(db.query("insert into public.company_establishments (kind, cnpj, legal_name, tax_regime_crt) values ('headquarters','11222333000181','Matriz','1')"), /row-level security/i);
     await db.exec("select set_config('test.role', 'manager', false)");
+    await assert.rejects(updateLogo("data:image/svg+xml;base64,AAAA"), /check constraint/i);
+    assert.equal((await updateLogo(logo)).rows[0].image, logo);
+    assert.equal((await updateLogo(null)).rows[0].image, null);
     const head = await db.query("insert into public.company_establishments (kind, cnpj, legal_name, tax_regime_crt) values ('headquarters','11222333000181','Matriz','1') returning id, version");
     const id = head.rows[0].id;
     await assert.rejects(db.query("insert into public.company_establishments (kind, cnpj, legal_name, tax_regime_crt) values ('headquarters','12ABC34501DE35','Outra','3')"), /unique/i);
@@ -43,6 +50,7 @@ test("company registrations enforce permissions, hierarchy, unique headquarters 
     assert.equal((await db.query("update public.company_establishments set legal_name='Tentativa' returning id")).rows.length, 0);
     await assert.rejects(db.query("delete from public.company_establishments"), /permission denied/i);
     await db.exec("reset role; set role anon");
+    await assert.rejects(db.query("select * from public.company_logo"), /permission denied/i);
     await assert.rejects(db.query("select id from public.company_establishments"), /permission denied/i);
     await db.exec("reset role");
     await db.exec(await readFile(new URL("../supabase/migrations/20261230210000_require_headquarters_state_registration.sql", import.meta.url), "utf8"));
