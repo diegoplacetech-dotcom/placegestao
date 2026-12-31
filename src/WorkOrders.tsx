@@ -572,6 +572,11 @@ export function WorkOrders({
   }
 
   function validateDevice() {
+    const missingFields = [!draft.model.trim() && "modelo", !draft.color.trim() && "cor"].filter(Boolean);
+    if (missingFields.length) {
+      showError(`Preencha ${missingFields.join(" e ")} do equipamento para continuar.`);
+      return false;
+    }
     const imeiError = imeiCheckError(draft.device_type, draft.imei, imeiCheck, imeiAcknowledged);
     if (imeiError) {
       showError(imeiError);
@@ -600,6 +605,8 @@ export function WorkOrders({
     setNotice("");
     const payload = {
       ...draft,
+      model: draft.model.trim(),
+      color: draft.color.trim(),
       internal_notes: imeiCheckNotes(draft.device_type, draft.imei, imeiCheck, draft.internal_notes),
       due_at: draft.due_at ? new Date(draft.due_at).toISOString() : "",
       accessories: draft.accessories,
@@ -1427,8 +1434,8 @@ export function WorkOrders({
                   <button type="button" className="button secondary" disabled={brandSaving} onClick={() => void createBrand()}>{brandSaving ? "Salvando..." : "Salvar marca"}</button>
                 </div>}
               </div> : <label>Marca<input value={draft.brand} onChange={(event) => setDraft({ ...draft, brand: event.target.value })} /></label>}
-              <label>Modelo<input value={draft.model} onChange={(event) => setDraft({ ...draft, model: event.target.value })} /></label>
-              <label>Cor<input value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })} /></label>
+              <label>Modelo *<input required value={draft.model} onChange={(event) => setDraft({ ...draft, model: event.target.value })} /></label>
+              <label>Cor *<input required value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })} /></label>
               <label>IMEI<input inputMode="numeric" maxLength={20} value={draft.imei} onChange={(event) => { setDraft({ ...draft, imei: event.target.value }); setImeiCheck(""); setImeiAcknowledged(false); }} /></label>
               <label>Número de série<input value={draft.serial_number} onChange={(event) => setDraft({ ...draft, serial_number: event.target.value })} /></label>
               {draft.device_type === "Celular" && draft.imei.trim() && <div className="span-all work-order-imei-check">

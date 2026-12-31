@@ -42,8 +42,13 @@ test("finance drafts preserve real sales and work-order migrations and their per
     await db.query("select set_config('test.user_id',$1,false)", [admin]);
     await db.query("insert into public.customers (id,name,phone,customer_type,tax_id) values ($1,'Cliente teste','11999999999','individual','12345678909')", [customer]);
     await db.query("insert into public.products (id,name,sku,category,stock,sale_price) values ($1,'Produto teste','TESTE','Acessórios',10,100)", [product]);
-    await db.query(`insert into public.work_orders (id,customer_id,customer_name,customer_phone,device_type,reported_issue,created_by)
-      values ($1,$2,'Cliente teste','11999999999','Celular','Teste',$3)`, [order, customer, admin]);
+    const invalidDevice = (model,color) => db.query(`insert into public.work_orders
+      (customer_id,customer_name,customer_phone,device_type,model,color,reported_issue,created_by)
+      values ($1,'Cliente teste','11999999999','Celular',$2,$3,'Teste',$4)`,[customer,model,color,admin]);
+    await assert.rejects(invalidDevice("","Preto"), /modelo do equipamento/);
+    await assert.rejects(invalidDevice("A10","  "), /cor do equipamento/);
+    await db.query(`insert into public.work_orders (id,customer_id,customer_name,customer_phone,device_type,model,color,reported_issue,created_by)
+      values ($1,$2,'Cliente teste','11999999999','Celular','A10','Preto','Teste',$3)`, [order, customer, admin]);
     await db.query(`insert into public.work_order_items (work_order_id,item_type,description,quantity,unit_price,created_by)
       values ($1,'service','Serviço teste',1,100,$2)`, [order, admin]);
     await db.query("select public.create_work_order_payment($1::uuid,100,'boleto',1,current_date,null)", [order]);
@@ -113,8 +118,8 @@ test("finance drafts preserve real sales and work-order migrations and their per
     assert.equal((await db.query("select payment_status from public.sales")).rows[0].payment_status, "paid");
     assert.equal((await db.query("select total_amount::text from public.sales")).rows[0].total_amount, "100.00");
     const newOrder = "99999999-9999-4999-8999-999999999999";
-    await db.query(`insert into public.work_orders (id,customer_id,customer_name,customer_phone,device_type,reported_issue,created_by)
-      values ($1,$2,'Cliente teste','11999999999','Celular','Teste',$3)`, [newOrder, customer, staff]);
+    await db.query(`insert into public.work_orders (id,customer_id,customer_name,customer_phone,device_type,model,color,reported_issue,created_by)
+      values ($1,$2,'Cliente teste','11999999999','Celular','A10','Preto','Teste',$3)`, [newOrder, customer, staff]);
     await db.query(`insert into public.work_order_items (work_order_id,item_type,description,quantity,unit_price,created_by)
       values ($1,'service','Serviço teste',1,100,$2)`, [newOrder, staff]);
     await db.exec("set role authenticated");
@@ -292,8 +297,8 @@ test("finance drafts preserve real sales and work-order migrations and their per
     const prepaid = crypto.randomUUID();
     await db.exec("reset role");
     await db.query("select set_config('test.user_id',$1,false)", [admin]);
-    await db.query(`insert into public.work_orders (id,customer_id,customer_name,customer_phone,device_type,reported_issue,created_by,technician_id)
-      values ($1,$2,'Cliente teste','11999999999','Celular','Teste',$3,$4)`, [prepaid,customer,admin,staff]);
+    await db.query(`insert into public.work_orders (id,customer_id,customer_name,customer_phone,device_type,model,color,reported_issue,created_by,technician_id)
+      values ($1,$2,'Cliente teste','11999999999','Celular','A10','Preto','Teste',$3,$4)`, [prepaid,customer,admin,staff]);
     await db.query(`insert into public.work_order_items (work_order_id,item_type,description,quantity,unit_price,created_by)
       values ($1,'service','Reparo',1,100,$2)`, [prepaid,admin]);
     await db.exec("set role authenticated");

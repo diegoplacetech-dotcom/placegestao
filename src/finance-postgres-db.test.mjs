@@ -158,8 +158,8 @@ test("financeiro mantém integridade em transações simultâneas no PostgreSQL"
       values ('${customer}','Cliente teste','11999999999','individual','12345678909');
     insert into public.products (id,name,sku,category,stock,sale_price)
       values ('${product}','Produto teste','TESTE','Acessórios',10,100);
-    insert into public.work_orders (id,customer_id,customer_name,customer_phone,device_type,reported_issue,created_by)
-      values ('${order}','${customer}','Cliente teste','11999999999','Celular','Teste','${admin}');
+    insert into public.work_orders (id,customer_id,customer_name,customer_phone,device_type,model,color,reported_issue,created_by)
+      values ('${order}','${customer}','Cliente teste','11999999999','Celular','A10','Preto','Teste','${admin}');
     insert into public.work_order_items (work_order_id,item_type,description,quantity,unit_price,created_by)
       values ('${order}','service','Serviço teste',1,100,'${admin}');
     set role authenticated;
