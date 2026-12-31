@@ -8,6 +8,7 @@ import { imeiCheckError, imeiCheckLabels, imeiCheckNotes, imeiForConsulta, ImeiC
 import { IntakeFace, intakeFaces, IntakePhotos, PatternInput } from "./WorkOrderIntake";
 import "./work-orders.css";
 import { printReceipt, receiptDate } from "./Receipt";
+import { orderIdentity, printThermalLabels } from "./ThermalLabels";
 
 type CustomerOption = CustomerReference;
 type TeamOption = { id: string; full_name: string; role: string };
@@ -390,12 +391,7 @@ export function WorkOrders({
     }
     let active = true;
     setOrderQr("");
-    QRCode.toDataURL(JSON.stringify({
-      app: "Placetech",
-      type: "work_order",
-      os_number: selectedOrder.os_number,
-      id: selectedOrder.id,
-    }), { width: 180, margin: 1, errorCorrectionLevel: "M" })
+    QRCode.toDataURL(orderIdentity(selectedOrder), { width: 180, margin: 1, errorCorrectionLevel: "M" })
       .then((value) => { if (active) setOrderQr(value); })
       .catch((issue: unknown) => {
         if (active) {
@@ -462,6 +458,7 @@ export function WorkOrders({
     setEvents((eventResult.data ?? []) as WorkOrderEvent[]);
     setActiveTab("overview");
     setShowCreate(false);
+    return orderResult.data;
   }, [supabase, role]);
 
   const sortedOrders = useMemo(() => [...orders].sort((a, b) => {
@@ -654,13 +651,13 @@ export function WorkOrders({
     setCustomerMode("existing");
     setNewCustomerDraft({ name: "", phone: "", customer_type: "individual", tax_id: "" });
     await refresh();
-    await loadOrder(result.id);
+    const createdOrder = await loadOrder(result.id);
     setCreatedLink(link);
     setTrackingQr(qrData);
     if (qrIssue) showError(`OS #${result.os_number} criada e link disponível, mas não foi possível gerar o QR Code: ${qrIssue}`);
     else setNotice(`OS #${result.os_number} criada. Link seguro de acompanhamento disponível abaixo.`);
     setSaving(false);
-    showPrintDocument("thermal-label");
+    if (createdOrder) printLabels(createdOrder);
   }
 
   async function revealDeviceAccess() {
@@ -997,8 +994,16 @@ export function WorkOrders({
     window.open(`https://wa.me/${phone.startsWith("55") ? phone : `55${phone}`}?text=${encodeURIComponent(message)}`, "_blank", "noopener,noreferrer");
   }
 
+  function printLabels(order: WorkOrder) {
+    try {
+      printThermalLabels(order);
+    } catch {
+      showError("Não foi possível imprimir as etiquetas. Use Reimprimir etiquetas na OS.");
+    }
+  }
+
   async function showPrintDocument(kind: string) {
-    if (kind === "thermal-label" || kind === "label") {
+    if (kind === "label") {
       setPrintDocument(kind);
       window.setTimeout(() => {
         window.print();
@@ -1015,9 +1020,7 @@ export function WorkOrders({
       report: "Laudo técnico", delivery: "Comprovante de entrega", warranty: "Termo de garantia",
     };
     try {
-      const qr = await QRCode.toDataURL(JSON.stringify({
-        app: "Placetech", type: "work_order", os_number: order.os_number, id: order.id,
-      }), { width: 480, margin: 3, errorCorrectionLevel: "M" });
+      const qr = await QRCode.toDataURL(orderIdentity(order), { width: 480, margin: 3, errorCorrectionLevel: "M" });
       await printReceipt(supabase, <>
         <section className="center">
           <h1>{kind === "entry" ? "Ordem de serviço" : titles[kind]}</h1>
@@ -1090,7 +1093,7 @@ export function WorkOrders({
             <div className="work-order-detail-title"><div><span className="eyebrow">ORDEM DE SERVIÇO</span><h2>OS #{selectedOrder.os_number}</h2></div>{orderQr && <div className="work-order-identification-qr"><img src={orderQr} alt={`QR Code de identificação da OS ${selectedOrder.os_number}`} /><span>Identificação da OS</span></div>}<div className="work-order-toolbar">
               <button type="button" className="button secondary" onClick={() => showPrintDocument("entry")}>Comprovante de entrada</button>
               <button type="button" className="button secondary" onClick={() => showPrintDocument("order")}>Imprimir OS / PDF</button>
-              <button type="button" className="button secondary" onClick={() => showPrintDocument("thermal-label")}>Reimprimir etiqueta 33 × 21</button>
+              <button type="button" className="button secondary" onClick={() => printLabels(selectedOrder)}>Reimprimir 3 etiquetas QR · 33 × 21 mm</button>
               <button type="button" className="button secondary" disabled={!canEdit || saving} onClick={() => void generateTrackingLink()}>Gerar link seguro</button>
               <select aria-label="Mensagem do WhatsApp" defaultValue="" onChange={(event) => {
                 const messages: Record<string, string> = {
@@ -1288,13 +1291,11 @@ export function WorkOrders({
 
             {activeTab === "history" && <ol className="work-order-timeline">{events.map((entry) => <li key={entry.id}><span className="timeline-dot" /><div><strong>{entry.title}</strong><time>{dateTime(entry.created_at)}</time>{entry.actor_id && <small>{team.find((member) => member.id === entry.actor_id)?.full_name ?? "Usuário da equipe"}</small>}</div></li>)}{!events.length && <li>O histórico será registrado automaticamente nesta OS.</li>}</ol>}
           </div>
-          {printDocument && <div className={`work-order-print-document ${printDocument === "label" ? "work-order-print-label" : ""} ${printDocument === "thermal-label" ? "work-order-print-thermal-label" : ""}`}>
-            {printDocument === "thermal-label" ? <div className="work-order-thermal-label-cell"><strong>OS #{selectedOrder.os_number}</strong><span>{selectedOrder.customer_phone || "Telefone não informado"}</span></div> : printDocument === "label" ? <>
+          {printDocument === "label" && <div className="work-order-print-document work-order-print-label">
               {orderQr && <img className="work-order-print-qr" src={orderQr} alt={`QR Code de identificação da OS ${selectedOrder.os_number}`} />}
               <h1>OS #{selectedOrder.os_number}</h1>
               <p>{selectedOrder.customer_name}</p>
               <p>{[selectedOrder.device_type, selectedOrder.brand, selectedOrder.model].filter(Boolean).join(" · ")}</p>
-            </> : null}
           </div>}
         </section>
       ) : showCreate ? (
