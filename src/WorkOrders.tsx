@@ -322,6 +322,7 @@ export function WorkOrders({
   const [partDraft, setPartDraft] = useState({ product_id: "", description: "", supplier: "", quantity: "1", unit_cost: "0", unit_price: "0", expected_at: "" });
   const [newProducts, setNewProducts] = useState<ProductOption[]>([]);
   const [paymentDraft, setPaymentDraft] = useState({ amount: "", method: "pix", installments: "1", first_due_date: "", reference: "" });
+  const [advance, setAdvance] = useState(false);
   const [customerApproval, setCustomerApproval] = useState("");
   const [deliveryPerson, setDeliveryPerson] = useState("");
   const [deliveryAccessories, setDeliveryAccessories] = useState<string[]>([]);
@@ -450,6 +451,8 @@ export function WorkOrders({
     setAttachments(withUrls);
     setEvents((eventResult.data ?? []) as WorkOrderEvent[]);
     setActiveTab("overview");
+    setAdvance(false);
+    setPaymentDraft({ amount: "", method: "pix", installments: "1", first_due_date: "", reference: "" });
     setShowCreate(false);
     if (selectedOrder?.id !== id) {
       setPartDraft({ product_id: "", description: "", supplier: "", quantity: "1", unit_cost: "0", unit_price: "0", expected_at: "" });
@@ -733,6 +736,21 @@ export function WorkOrders({
     await loadOrder(selectedOrder.id);
   }
 
+  async function confirmCompletion(order: WorkOrder) {
+    setSaving(true);
+    try {
+      const { data, error: lookupError } = await supabase.rpc("work_order_paid_on", { p_order_id: order.id });
+      if (lookupError) {
+        showError("Não foi possível conferir a quitação da OS. " + lookupError.message);
+        return false;
+      }
+      if (!data) return true;
+      return window.confirm(`OS #${order.os_number} já paga em ${String(data).split("-").reverse().join("/")}.\n\nNão cobre o cliente novamente. A finalização não gera novo lançamento financeiro.\n\nFinalizar a OS?`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function changeStatus(status: WorkOrderStatus) {
     if (!selectedOrder) return;
     if (status === "no_repair" && (!selectedOrder.no_repair_diagnosis.trim() || !selectedOrder.no_repair_tests.trim() || !selectedOrder.no_repair_reason.trim() || !selectedOrder.no_repair_conclusion.trim() || !selectedOrder.technician_id)) {
@@ -748,6 +766,7 @@ export function WorkOrders({
     const patch: Partial<WorkOrder> = { status };
     if (status === "repair_started") patch.repair_started_at = new Date().toISOString();
     if (status === "completed") {
+      if (!await confirmCompletion(selectedOrder)) return;
       patch.completed_at = new Date().toISOString();
       patch.delivery_status = "pickup_ready";
     }
@@ -874,15 +893,19 @@ export function WorkOrders({
       showError(`Informe um pagamento maior que zero e até o saldo de ${brl(balanceDue)}.`);
       return;
     }
+    if (saving || !canViewFinance) return;
+    if (advance && !window.confirm(`Confirma que já recebeu ${brl(Number(paymentDraft.amount))} da OS #${selectedOrder.os_number} por ${paymentOptions.find(([key]) => key === paymentDraft.method)?.[1]}?\nO recebimento será registrado agora no financeiro.`)) return;
+    setSaving(true);
     const { error: paymentError } = await supabase.rpc("create_work_order_payment", {
       p_work_order_id: selectedOrder.id,
       p_amount: Number(paymentDraft.amount),
       p_method: paymentDraft.method,
       p_installments: Number(paymentDraft.installments),
       p_first_due_date: paymentDraft.first_due_date || null,
-      p_reference: paymentDraft.reference.trim() || null,
+      p_reference: [advance ? "Antecipado" : "", paymentDraft.reference.trim()].filter(Boolean).join(" · ") || null,
     });
     if (paymentError) {
+      setSaving(false);
       showError(`Não foi possível registrar o pagamento: ${paymentError.message}`);
       return;
     }
@@ -892,6 +915,7 @@ export function WorkOrders({
       : "Pagamento registrado.");
     await loadOrder(selectedOrder.id);
     await refresh();
+    setSaving(false);
   }
 
   async function markPaymentPaid(payment: WorkOrderPayment) {
@@ -1188,6 +1212,12 @@ export function WorkOrders({
 
             {activeTab === "estimate" && <div className="work-order-estimate">
               <div className="work-order-total-strip"><span>Orçamento <strong>{brl(estimateTotal)}</strong></span><span>Custo <strong>{brl(costTotal)}</strong></span><span>Lucro bruto <strong>{brl(profit)}</strong></span><span>Margem <strong>{margin.toFixed(1)}%</strong></span></div>
+              {canViewFinance && balanceDue > 0 && !["completed", "no_repair"].includes(selectedOrder.status) &&
+                <button type="button" className="button primary" onClick={() => {
+                  setAdvance(true);
+                  setPaymentDraft({ amount: balanceDue.toFixed(2), method: "pix", installments: "1", first_due_date: "", reference: "" });
+                  setActiveTab("finance");
+                }}>Receber antecipado · {brl(balanceDue)}</button>}
               <div className="work-order-approval-row"><strong>Status: {selectedOrder.estimate_status === "approved" ? "Aprovado" : selectedOrder.estimate_status === "rejected" ? "Reprovado" : "Pendente"}</strong><input aria-label="Nome de quem autorizou" placeholder="Quem autorizou (cliente)" value={customerApproval} onChange={(event) => setCustomerApproval(event.target.value)} /><button type="button" className="button secondary" disabled={!canEdit || !customerApproval.trim()} onClick={() => void saveOrder({ estimate_status: "approved", estimate_authorized_by: customerApproval.trim(), estimate_authorized_at: new Date().toISOString() }, "Aprovação do orçamento registrada.")}>Aprovar</button><button type="button" className="button secondary" disabled={!canEdit || !customerApproval.trim()} onClick={() => void saveOrder({ estimate_status: "rejected", estimate_authorized_by: customerApproval.trim(), estimate_authorized_at: new Date().toISOString() }, "Reprovação do orçamento registrada.")}>Reprovar</button><button type="button" className="button secondary" onClick={() => showPrintDocument("estimate")}>Imprimir orçamento</button><button type="button" className="button secondary" onClick={() => openWhatsApp(`Olá, ${selectedOrder.customer_name}. O orçamento da OS #${selectedOrder.os_number} ficou em ${brl(estimateTotal)}. Responda autorizando ou recusando para registrarmos a decisão.`)}>Enviar pelo WhatsApp</button></div>
               <div className="table-wrap"><table><thead><tr><th>ITEM</th><th>TIPO</th><th>QTD.</th><th>CUSTO</th><th>PREÇO</th><th>DESCONTO</th><th>TOTAL</th><th>ESTOQUE</th></tr></thead><tbody>
                 {items.map((item) => <tr key={item.id}><td>{item.description}</td><td>{item.item_type === "part" ? "Peça" : "Serviço"}</td><td>{item.quantity}</td><td>{brl(item.unit_cost * item.quantity)}</td><td>{brl(item.unit_price * item.quantity)}</td><td>{brl(item.discount_amount)}</td><td>{brl(Math.max(0, item.quantity * item.unit_price - item.discount_amount))}</td><td>{item.item_type === "part" && item.product_id ? <button className="text-button" type="button" disabled={!canEdit} onClick={() => void toggleStockApplied(item)}>{item.stock_applied ? "Baixada · devolver" : "Dar baixa"}</button> : "—"}</td></tr>)}
@@ -1295,14 +1325,18 @@ export function WorkOrders({
                 const remaining = Math.round(Number(payment.amount) * 100) - Math.round(payment.settled_amount * 100);
                 return <tr key={payment.id}><td>{remaining === 0 && payment.paid_at ? dateTime(payment.paid_at) : dateTime(payment.due_at)}</td><td>{paymentOptions.find(([value]) => value === payment.method)?.[1] ?? payment.method}</td><td>{brl(payment.amount)}{payment.settled_amount > 0 && remaining > 0 && <span className="field-hint"> · Saldo: {brl(remaining / 100)}</span>}</td><td>{payment.installment_number}/{payment.installments}</td><td>{remaining === 0 ? "Recebido" : payment.settled_amount > 0 ? "Parcial" : "Pendente"}</td><td>{payment.reference || "—"}</td><td>{remaining > 0 && (payment.settled_amount > 0 ? "Solicite a baixa no financeiro" : <button className="text-button" type="button" onClick={() => void markPaymentPaid(payment)}>Confirmar recebimento</button>)}</td></tr>;
               })}{!payments.length && <tr><td colSpan={7}>Nenhum pagamento ou parcela registrada.</td></tr>}</tbody></table></div>
+              {balanceDue === 0 ? <strong>{estimateTotal > 0 && outstandingBalance === 0 ? "OS quitada" : "Sem saldo para novo lançamento"}</strong> : <>
+              {advance && <div className="work-order-approval-row"><strong>Recebimento antecipado</strong>
+                <button type="button" className="button" onClick={() => setAdvance(false)}>Voltar ao lançamento normal</button></div>}
               <form className="work-order-inline-form" onSubmit={(event) => void addPayment(event)}>
                 <label>Valor a lançar<input required type="number" min="0.01" step="0.01" max={balanceDue} value={paymentDraft.amount} onChange={(event) => setPaymentDraft({ ...paymentDraft, amount: event.target.value })} /></label>
-                <label>Forma<select value={paymentDraft.method} onChange={(event) => setPaymentDraft({ ...paymentDraft, method: event.target.value })}>{paymentOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                <label>Parcelas<input type="number" min="1" max="36" value={paymentDraft.installments} onChange={(event) => setPaymentDraft({ ...paymentDraft, installments: event.target.value })} /></label>
+                <label>Forma<select value={paymentDraft.method} onChange={(event) => setPaymentDraft({ ...paymentDraft, method: event.target.value })}>{paymentOptions.filter(([key]) => !advance || ["pix", "cash", "debit_card"].includes(key)).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+                {!advance && <label>Parcelas<input type="number" min="1" max="36" value={paymentDraft.installments} onChange={(event) => setPaymentDraft({ ...paymentDraft, installments: event.target.value })} /></label>}
                 {["credit_card", "boleto", "store_credit"].includes(paymentDraft.method) && <label>Primeiro vencimento<input required type="date" min={localDateInputValue(new Date())} value={paymentDraft.first_due_date} onChange={(event) => setPaymentDraft({ ...paymentDraft, first_due_date: event.target.value })} /></label>}
                 <label>Referência<input value={paymentDraft.reference} onChange={(event) => setPaymentDraft({ ...paymentDraft, reference: event.target.value })} /></label>
-                <button type="submit" className="button primary" disabled={!canViewFinance || !balanceDue}>Registrar pagamento / parcelas</button>
+                <button type="submit" className="button primary" disabled={saving || !canViewFinance || !balanceDue}>{advance ? "Confirmar recebimento antecipado" : "Registrar pagamento / parcelas"}</button>
               </form>
+              </>}
               <p className="field-hint">Boleto, fiado e crédito parcelado criam parcelas com vencimento. A confirmação de cada parcela atualiza o saldo recebido da OS.</p>
             </div>}
 
@@ -1501,7 +1535,10 @@ export function WorkOrders({
                 return <tr key={order.id} className={overdue ? "is-overdue" : ""} onClick={() => void loadOrder(order.id)}>
                   <td><strong>#{order.os_number}</strong><small>{dateTime(order.created_at)}</small></td><td><strong>{order.customer_name}</strong><small>{order.customer_phone}</small></td>
                   <td><strong>{[order.device_type, order.brand, order.model].filter(Boolean).join(" · ")}</strong><small>{order.reported_issue}</small></td><td>{technician}</td>
-                  <td><span className={`priority-pill ${order.priority}`}>{priorityNames[order.priority]}</span></td><td><select aria-label={`Status da OS ${order.os_number}`} value={order.status} disabled={!canEdit} onClick={(event) => event.stopPropagation()} onChange={(event) => { void supabase.from("work_orders").update({ status: event.target.value }).eq("id", order.id).then(({ error: updateError }) => updateError ? showError(`Não foi possível alterar o status: ${updateError.message}`) : void refresh()); }}><option value="pending">Pendente</option><option value="parts_requested">Peças solicitadas</option><option value="repair_started">Reparo iniciado</option><option value="no_repair">Sem reparo</option><option value="completed">Finalizado</option></select></td>
+                  <td><span className={`priority-pill ${order.priority}`}>{priorityNames[order.priority]}</span></td><td><select aria-label={`Status da OS ${order.os_number}`} value={order.status} disabled={!canEdit || saving} onClick={(event) => event.stopPropagation()} onChange={async (event) => {
+                    const status = event.target.value as WorkOrderStatus;
+                    if (status === "completed" && !await confirmCompletion(order)) return;
+                    void supabase.from("work_orders").update(status === "completed" ? { status, delivery_status: "pickup_ready" } : { status }).eq("id", order.id).then(({ error: updateError }) => updateError ? showError(`Não foi possível alterar o status: ${updateError.message}`) : void refresh()); }}><option value="pending">Pendente</option><option value="parts_requested">Peças solicitadas</option><option value="repair_started">Reparo iniciado</option><option value="no_repair">Sem reparo</option><option value="completed">Finalizado</option></select></td>
                   <td className={overdue ? "work-order-overdue" : ""}>{dateTime(order.due_at)}</td><td>{dashboard.order_totals[order.id] === undefined ? "—" : brl(dashboard.order_totals[order.id])}</td><td><button className="text-button" type="button" onClick={(event) => { event.stopPropagation(); void loadOrder(order.id); }}>Abrir</button></td>
                 </tr>;
               })}

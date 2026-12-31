@@ -265,6 +265,33 @@ test("finance drafts preserve real sales and work-order migrations and their per
     await reserve(unused,1);
     await processReturns([unused],"cancel");
     assert.equal((await db.query("select return_reserved as n from public.products where id=$1",[product])).rows[0].n,0);
+
+    const prepaid = crypto.randomUUID();
+    await db.exec("reset role");
+    await db.query("select set_config('test.user_id',$1,false)", [admin]);
+    await db.query(`insert into public.work_orders (id,customer_id,customer_name,customer_phone,device_type,reported_issue,created_by,technician_id)
+      values ($1,$2,'Cliente teste','11999999999','Celular','Teste',$3,$4)`, [prepaid,customer,admin,staff]);
+    await db.query(`insert into public.work_order_items (work_order_id,item_type,description,quantity,unit_price,created_by)
+      values ($1,'service','Reparo',1,100,$2)`, [prepaid,admin]);
+    await db.exec("set role authenticated");
+    const paidOn = async () => (await db.query("select public.work_order_paid_on($1)::text as d", [prepaid])).rows[0].d;
+    const advance = amount => db.query("select public.create_work_order_payment($1,$2,'pix',1,null,'Antecipado')",[prepaid,amount]);
+    await advance(40);
+    assert.equal(await paidOn(),null);
+    await advance(60);
+    const today = (await db.query("select current_date::text as d")).rows[0].d;
+    assert.equal(await paidOn(),today);
+    await assert.rejects(advance(100));
+    await db.exec("reset role");
+    await db.query("update public.profiles set role='technician' where id=$1",[staff]);
+    await db.query("select set_config('test.user_id',$1,false)", [staff]);
+    await db.exec("set role authenticated");
+    assert.equal(await paidOn(),today);
+    await db.query(`update public.work_orders set status='completed',completion_description='Reparo',final_tests='OK',warranty_months=3 where id=$1`,[prepaid]);
+    await db.exec("reset role");
+    assert.equal((await db.query("select status from public.work_orders where id=$1",[prepaid])).rows[0].status,"completed");
+    assert.equal((await db.query(`select count(*)::int as n from public.finance_entries e
+      join public.work_order_payments p on p.id=e.source_id where p.work_order_id=$1`,[prepaid])).rows[0].n,2);
   } finally {
     await db.close();
   }
