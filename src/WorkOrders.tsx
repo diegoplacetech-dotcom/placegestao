@@ -11,6 +11,7 @@ import { printReceipt, receiptDate } from "./Receipt";
 import { PartAction, RequestedPart } from "./PartPurchases";
 import { orderIdentity, printThermalLabels } from "./ThermalLabels";
 import { ReturnPart } from "./ReturnPart";
+import { usePhotoPolicy } from "./WorkOrderSettings";
 
 type CustomerOption = CustomerReference;
 type TeamOption = { id: string; full_name: string; role: string };
@@ -283,6 +284,7 @@ export function WorkOrders({
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [view, setView] = useState<"table" | "kanban">("table");
   const [showCreate, setShowCreate] = useState(false);
+  const photoPolicy = usePhotoPolicy(supabase, showCreate);
   const [draft, setDraft] = useState<CreateDraft>(newDraft());
   const [createStep, setCreateStep] = useState(0);
   const [imeiCheck, setImeiCheck] = useState<ImeiCheckStatus>("");
@@ -577,7 +579,7 @@ export function WorkOrders({
       return false;
     }
     const missing = intakeFaces.filter(([face]) => !intakePhotos[face]).map(([, label]) => label);
-    if (missing.length) {
+    if (missing.length && !photoPolicy.optional) {
       showError(`Adicione as fotos obrigatórias: ${missing.join(", ")}.`);
       return false;
     }
@@ -633,7 +635,13 @@ export function WorkOrders({
       p_photos: stagedPhotos,
     });
     if (createError) {
-      const { error: cleanupError } = await supabase.storage.from("work-order-photos").remove(stagedPhotos.map((photo) => photo.path));
+      const { error: cleanupError } = stagedPhotos.length
+        ? await supabase.storage.from("work-order-photos").remove(stagedPhotos.map((photo) => photo.path))
+        : { error: null };
+      if (createError.message.includes("cada face")) {
+        photoPolicy.retry();
+        setCreateStep(1);
+      }
       setSaving(false);
       showError(`Não foi possível confirmar a abertura da OS: ${createError.message}. Verifique a lista antes de tentar novamente.${cleanupError ? ` Falha ao remover fotos temporárias: ${cleanupError.message}` : ""}`);
       return;
@@ -1426,7 +1434,13 @@ export function WorkOrders({
               </div>
               <fieldset><legend>Acessórios recebidos</legend>{accessoriesOptions.map((item) => <label className="work-order-check" key={item}><input type="checkbox" checked={draft.accessories.includes(item)} onChange={(event) => setDraft({ ...draft, accessories: event.target.checked ? [...draft.accessories, item] : draft.accessories.filter((entry) => entry !== item) })} />{item}</label>)}</fieldset>
               <fieldset><legend>Estado físico</legend>{conditionOptions.map((item) => <label className="work-order-check" key={item}><input type="checkbox" checked={draft.physical_condition.includes(item)} onChange={(event) => setDraft({ ...draft, physical_condition: event.target.checked ? [...draft.physical_condition, item] : draft.physical_condition.filter((entry) => entry !== item) })} />{item}</label>)}</fieldset>
-              <div className="span-all work-order-section-divider"><h3>Fotos do aparelho</h3><p>Fotografe as seis faces indicadas. Cada imagem deve ter até 10 MB.</p></div>
+              <div className="span-all work-order-section-divider"><h3>Fotos do aparelho</h3>
+                {photoPolicy.error ? <p role="alert">{photoPolicy.error} Por segurança, as seis fotos serão exigidas até a consulta funcionar.{" "}
+                  <button type="button" className="text-button" onClick={photoPolicy.retry}>Tentar novamente</button></p> :
+                  <p>{photoPolicy.optional === null ? "Consultando regra de fotos…" : photoPolicy.optional
+                    ? "Fotos opcionais. Você pode avançar sem fotos ou anexar apenas as disponíveis."
+                    : "Fotografe as seis faces indicadas para avançar."} Cada imagem deve ter até 10 MB.</p>}
+              </div>
               <div className="span-all"><IntakePhotos photos={intakePhotos} onChange={(face, file) => {
                 if (file && (!file.type.startsWith("image/") || file.size > 10 * 1024 * 1024)) { showError("Selecione uma imagem de até 10 MB."); return; }
                 setIntakePhotos((current) => ({ ...current, [face]: file }));

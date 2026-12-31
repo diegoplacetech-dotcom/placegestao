@@ -67,6 +67,29 @@ test("device access requires consent, is restricted to authorized roles and is d
     await db.query("update public.work_orders set delivery_status = 'delivered' where id = $1", [id]);
     assert.equal((await db.query("select count(*)::int as count from public.work_order_device_access")).rows[0].count, 0);
     await assert.rejects(db.query("select public.get_work_order_device_access($1)", [id]), /não pode consultar/);
+    await db.exec(await readFile(new URL("../supabase/migrations/20261231210000_work_order_photo_policy.sql", import.meta.url), "utf8"));
+    await db.exec("grant usage on schema auth to authenticated; set role authenticated");
+    await db.exec("select set_config('test.user_id','11111111-1111-4111-8111-111111111111',false); select set_config('test.role','attendant',false)");
+    const toggle = (value) => db.query("update public.work_order_settings set allow_missing_photos=$1 where id=1 returning allow_missing_photos", [value]);
+    assert.equal((await toggle(false)).rows.length, 0);
+    const none = (await create(order(), "1236", [])).rows[0].result.id;
+    const single = {...photos[0],path:photos[0].path+"-optional"};
+    await db.exec("reset role");
+    await db.query("insert into storage.objects values ('work-order-photos',$1)",[single.path]);
+    await db.exec("set role authenticated");
+    await assert.rejects(create(order(), "1236", [single, single]), /diferente/);
+    await assert.rejects(create(order(), "1236", [{...single,path:"missing"}]), /inválida/);
+    await assert.rejects(create(order(false), "1236", []), /autorizar/);
+    const partial = (await create(order(), "1236", [single])).rows[0].result.id;
+    await db.exec("select set_config('test.role','manager',false)");
+    assert.equal((await toggle(false)).rows[0].allow_missing_photos,false);
+    await assert.rejects(create(order(), "1236", []), /cada face/);
+    await assert.rejects(create(order(), "1236", [single]), /cada face/);
+    await db.exec("select set_config('test.role','admin',false)");
+    assert.equal((await toggle(true)).rows[0].allow_missing_photos,true);
+    await db.exec("reset role");
+    assert.equal((await db.query("select count(*)::int as n from public.work_order_attachments where work_order_id=$1",[none])).rows[0].n,0);
+    assert.equal((await db.query("select count(*)::int as n from public.work_order_attachments where work_order_id=$1",[partial])).rows[0].n,1);
   } finally {
     await db.close();
   }

@@ -18,6 +18,7 @@ import { formatPostalCode, lookupPostalCode, PostalAddress } from "./postal-code
 import { CustomerSearchField, matchesCustomer } from "./customer-search";
 import { lookupCompany } from "./company-lookup";
 import { CompanySettings } from "./CompanySettings";
+import { WorkOrderSettings } from "./WorkOrderSettings";
 import { PartPurchases } from "./PartPurchases";
 import { RoleDashboard } from "./RoleDashboard";
 import { SupplierCredits } from "./SupplierCredits";
@@ -1298,6 +1299,7 @@ function App() {
           {page === "Financeiro" && financeEnabled && <Finance supabase={supabase} userId={session.user.id} role={financeRole} refreshAppData={() => loadData(true)} />}
           {page === "Configurações" && <>
             <CompanySettings supabase={supabase} canEdit={canEditProduct} />
+            <WorkOrderSettings supabase={supabase} canEdit={canEditProduct} />
             <section className="panel data-panel">
               <div className="panel-heading"><div><h2>Outras configurações dos módulos</h2><p>As opções abaixo serão disponibilizadas futuramente; as regras atuais permanecem em vigor.</p></div></div>
               <div className="settings-list">
