@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PurchaseProduct } from "./purchase";
+import { ProductPurchaseHistory } from "./ProductPurchaseHistory";
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
 import { PublicWorkOrderTracking, WorkOrders } from "./WorkOrders";
 import { CustomerDocumentInput, CustomerDocumentUpdate, CustomerReference } from "./CustomerDocument";
@@ -1450,6 +1451,8 @@ function App() {
               <label>Preço de venda (R$)<input name="sale_price" type="number" required min="0" step="0.01" defaultValue={editingProduct?.sale_price ?? ""} placeholder="0,00" /></label>
             </div>
           </section>
+          {editingProduct && <ProductPurchaseHistory key={editingProduct.id} supabase={supabase}
+            productId={editingProduct.id} team={team} />}
           <section className="form-section">
             <div className="form-section-heading"><h3>Classificação fiscal atual</h3><span>Preencha conforme orientação contábil</span></div>
             <div className="customer-grid">
