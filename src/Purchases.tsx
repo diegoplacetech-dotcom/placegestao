@@ -115,7 +115,9 @@ export function Purchases({ supabase, refreshAppData, financePreview, canConfirm
         const name = batch[0].supplier.trim().toLowerCase();
         const matches = supplierRows.filter((s) => s.is_active && name &&
           [s.name, s.trade_name].some((value) => value?.trim().toLowerCase() === name));
-        const supplier = matches.length === 1 ? matches[0] : undefined;
+        const supplier = batch[0].supplier_id
+          ? supplierRows.find(row => row.is_active && row.id === batch[0].supplier_id)
+          : matches.length === 1 ? matches[0] : undefined;
         const items = batch.map((row) => {
           const product = catalog.find((entry) => entry.id === row.product_id);
           if (!product) throw new Error("Produto não encontrado. Atualize a lista de solicitações.");

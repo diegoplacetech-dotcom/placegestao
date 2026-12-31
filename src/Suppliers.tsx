@@ -1,4 +1,5 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { SupabaseClient } from "@supabase/supabase-js";
 import { CustomerKind, documentDigits, formatTaxId, isValidCnpj, isValidCpf, normalizeTaxId } from "./customer-document";
 import { fetchAll } from "./customer-history";
@@ -78,12 +79,49 @@ function draftFrom(supplier?: Supplier): SupplierDraft {
   };
 }
 
-export function Suppliers({ supabase }: { supabase: SupabaseClient }) {
+export function PartSupplierField({ supabase, value, onChange, disabled }: {
+  supabase: SupabaseClient; value: string; onChange: (id: string) => void; disabled: boolean;
+}) {
+  const [options, setOptions] = useState<Supplier[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
+    void loadSuppliers(supabase).then(rows => {
+      if (active) setOptions(rows.filter(row => row.is_active));
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [supabase, retry]);
+  const selected = options.some(row => row.id === value);
+  return <div className="part-supplier-field">
+    <label>Fornecedor<select required disabled={disabled} value={selected ? value : ""} onChange={e => onChange(e.target.value)}>
+      <option value="">Selecione o fornecedor</option>
+      {options.map(row => <option key={row.id} value={row.id}>{row.name} · {row.tax_id}</option>)}
+    </select></label>
+    <button type="button" className="button secondary" title="Cadastrar fornecedor" aria-label="Cadastrar fornecedor"
+      disabled={disabled} onClick={() => setCreating(true)}>+</button>
+    {failed && <button type="button" className="text-button" onClick={() => setRetry(n => n+1)}>Falha ao carregar. Tentar novamente</button>}
+    {creating && createPortal(<Suppliers supabase={supabase} quick={{
+      close: () => setCreating(false),
+      created: row => {
+        setOptions(current => [...current, row]);
+        onChange(row.id);
+        setCreating(false);
+      },
+    }} />, document.body)}
+  </div>;
+}
+
+type QuickCreate = { close: () => void; created: (supplier: Supplier) => void };
+
+export function Suppliers({ supabase, quick }: { supabase: SupabaseClient; quick?: QuickCreate }) {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [query, setQuery] = useState("");
-  const [draft, setDraft] = useState<SupplierDraft | null>(null);
+  const [draft, setDraft] = useState<SupplierDraft | null>(() => quick ? draftFrom() : null);
   const [editing, setEditing] = useState<Supplier | null>(null);
   const [deleting, setDeleting] = useState<Supplier | null>(null);
   const [saving, setSaving] = useState(false);
@@ -109,7 +147,7 @@ export function Suppliers({ supabase }: { supabase: SupabaseClient }) {
     }
   }, [supabase]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (!quick) void load(); }, [load, !!quick]);
 
   const supplierKind = draft?.kind;
   const supplierTaxId = draft ? normalizeTaxId(draft.tax_id, draft.kind) : "";
@@ -259,9 +297,13 @@ export function Suppliers({ supabase }: { supabase: SupabaseClient }) {
     try {
       const result = editing
         ? await supabase.from("suppliers").update(values).eq("id", editing.id).select("id").single()
-        : await supabase.from("suppliers").insert(values).select("id").single();
+        : await supabase.from("suppliers").insert(values).select(supplierColumns).single();
       if (result.error) {
         setError(result.error.code === "23505" ? "Este CPF/CNPJ já está cadastrado para outro fornecedor." : `Não foi possível salvar o fornecedor: ${result.error.message}`);
+        return;
+      }
+      if (quick) {
+        quick.created(result.data as Supplier);
         return;
       }
       setDraft(null);
@@ -339,7 +381,7 @@ export function Suppliers({ supabase }: { supabase: SupabaseClient }) {
   return <>
     {notice && <div className="alert success sales-notice" role="status">{notice}</div>}
     {error && !draft && !deleting && <div className="alert error sales-notice" role="alert">{error}</div>}
-    <section className="panel data-panel">
+    {!quick && <section className="panel data-panel">
       <div className="panel-heading">
         <div><h2>Fornecedores cadastrados <span className="heading-count">{suppliers.length}</span></h2><p>Gerencie os fornecedores utilizados nas entradas de compras.</p></div>
         <div className="purchase-actions">
@@ -359,9 +401,9 @@ export function Suppliers({ supabase }: { supabase: SupabaseClient }) {
               <td><div className="customer-actions"><button type="button" className="text-button" onClick={() => open(supplier)}>Editar / Mostrar</button><button type="button" className="text-button customer-delete" onClick={() => { setError(""); setDeleting(supplier); }}>Excluir</button></div></td>
             </tr>)}
           </tbody></table></div>}
-    </section>
-    {draft && <div className="modal-backdrop"><form className="modal-card customer-modal" role="dialog" aria-modal="true" aria-labelledby="supplier-form-title" onSubmit={(event) => void save(event)}>
-      <div className="modal-heading"><div><span className="eyebrow">FORNECEDOR</span><h2 id="supplier-form-title">{editing ? "Editar fornecedor" : "Novo fornecedor"}</h2></div><button type="button" className="icon-button" aria-label="Fechar" disabled={saving} onClick={() => setDraft(null)}>×</button></div>
+    </section>}
+    {draft && <div className="modal-backdrop"><form className="modal-card customer-modal" role="dialog" aria-modal="true" aria-labelledby="supplier-form-title" onSubmit={(event) => { event.stopPropagation(); void save(event); }}>
+      <div className="modal-heading"><div><span className="eyebrow">FORNECEDOR</span><h2 id="supplier-form-title">{editing ? "Editar fornecedor" : "Novo fornecedor"}</h2></div><button type="button" className="icon-button" aria-label="Fechar" disabled={saving} onClick={quick?.close ?? (() => setDraft(null))}>×</button></div>
       <div className="customer-grid">
         <label>Tipo de pessoa<select value={draft.kind} onChange={(event) => changeKind(event.target.value === "individual" ? "individual" : "company")}><option value="company">Pessoa jurídica</option><option value="individual">Pessoa física</option></select></label>
         <label>{draft.kind === "company" ? "CNPJ" : "CPF"}<input required maxLength={draft.kind === "company" ? 18 : 14} value={formatTaxId(draft.tax_id, draft.kind)} onChange={(event) => changeField("tax_id", event.target.value)} />{draft.kind === "company" && <span className="field-hint">O CNPJ será consultado na BrasilAPI.</span>}{draft.kind === "company" && cnpjLookup.message && <span className={`lookup-message ${cnpjLookup.status}`} role="status" aria-live="polite">{cnpjLookup.message}</span>}</label>
@@ -378,9 +420,9 @@ export function Suppliers({ supabase }: { supabase: SupabaseClient }) {
         <label>Cidade<input maxLength={100} value={draft.city} onChange={(event) => changeField("city", event.target.value)} /></label>
         <label>UF<input maxLength={2} value={draft.state} onChange={(event) => changeField("state", event.target.value.toUpperCase())} /></label>
       </div>
-      <label className="supplier-active"><input type="checkbox" checked={draft.is_active} onChange={(event) => change({ is_active: event.target.checked })} /> Fornecedor ativo para novas compras</label>
+      {!quick && <label className="supplier-active"><input type="checkbox" checked={draft.is_active} onChange={(event) => change({ is_active: event.target.checked })} /> Fornecedor ativo para novas compras</label>}
       {error && <div className="alert error" role="alert">{error}</div>}
-      <div className="modal-actions"><button type="button" className="button secondary" disabled={saving} onClick={() => setDraft(null)}>Cancelar</button><button type="submit" className="button primary" disabled={saving || cnpjLookup.status === "loading" || postalLookup.status === "loading"}>{saving ? "Salvando…" : cnpjLookup.status === "loading" ? "Consultando CNPJ…" : postalLookup.status === "loading" ? "Consultando CEP…" : "Salvar fornecedor"}</button></div>
+      <div className="modal-actions"><button type="button" className="button secondary" disabled={saving} onClick={quick?.close ?? (() => setDraft(null))}>Cancelar</button><button type="submit" className="button primary" disabled={saving || cnpjLookup.status === "loading" || postalLookup.status === "loading"}>{saving ? "Salvando…" : cnpjLookup.status === "loading" ? "Consultando CNPJ…" : postalLookup.status === "loading" ? "Consultando CEP…" : "Salvar fornecedor"}</button></div>
     </form></div>}
     {deleting && <div className="modal-backdrop"><div className="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="supplier-delete-title">
       <h2 id="supplier-delete-title">Excluir fornecedor?</h2><p>{deleting.name}. Fornecedores com compras vinculadas não podem ser excluídos; você pode inativá-los.</p>

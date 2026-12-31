@@ -1,3 +1,4 @@
+import { PartSupplierField } from "./Suppliers";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -7,10 +8,10 @@ import { parseMoney } from "./finance";
 import { PartReport } from "./PartReport";
 import { Purchases } from "./Purchases";
 
-const partFields = "id,work_order_id,product_id,description,supplier,quantity,unit_cost,unit_price,ordered_at,expected_at,received_at,status,received_quantity,received_amount";
+const partFields = "id,work_order_id,product_id,description,supplier,supplier_id,quantity,unit_cost,unit_price,ordered_at,expected_at,received_at,status,received_quantity,received_amount";
 export type RequestedPart = {
   id: string; work_order_id: string; product_id: string | null; description: string;
-  supplier: string; quantity: number; unit_cost: number; unit_price: number;
+  supplier: string; supplier_id: string | null; quantity: number; unit_cost: number; unit_price: number;
   ordered_at: string | null; expected_at: string | null; received_at: string | null;
   status: "requested" | "ordered" | "received" | "cancelled";
   received_quantity: number; received_amount: number;
@@ -27,7 +28,7 @@ export function PartAction({ part, supabase, products, canPay, refresh, os }: Pr
   const [open, setOpen] = useState(false);
   const [invoice, setInvoice] = useState<QueueRow[] | null>(null);
   const [product, setProduct] = useState(part.product_id ?? "");
-  const [supplier, setSupplier] = useState(part.supplier);
+  const [supplier, setSupplier] = useState(part.supplier_id ?? "");
   const [quantity, setQuantity] = useState("");
   const [amount, setAmount] = useState("");
   const [payable, setPayable] = useState(false);
@@ -41,7 +42,7 @@ export function PartAction({ part, supabase, products, canPay, refresh, os }: Pr
   const catalog = products.find((item) => item.id === product);
   function start() {
     setProduct(part.product_id ?? "");
-    setSupplier(part.supplier);
+    setSupplier(part.supplier_id ?? "");
     setQuantity(String(balance));
     setAmount("");
     setChecked(false);
@@ -101,7 +102,7 @@ export function PartAction({ part, supabase, products, canPay, refresh, os }: Pr
           <option value="">Selecione o produto</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.sku}</option>)}
         </select></label>}
         {buying ? <>
-          <label>Fornecedor<input value={supplier} maxLength={120} onChange={(e) => setSupplier(e.target.value)} /></label>
+          <PartSupplierField supabase={supabase} value={supplier} onChange={setSupplier} disabled={busy} />
           <p className="field-hint">O pedido ficará em “A conferir”. O saldo de estoque só aumenta quando a entrega for confirmada.</p>
         </> : <>
           <p className="field-hint">Fornecedor {part.supplier || "não informado"} · Custo previsto por unidade {financeMoney(part.unit_cost)}</p>
@@ -159,7 +160,7 @@ export function PartPurchases({ supabase, products, canPay, refresh }: Props) {
   }, [supabase]);
   useEffect(() => { void load(); }, [load]);
   const grouping = tab === "ordered" && canPay;
-  const vendorKey = (row: QueueRow) => row.supplier.trim().toLocaleLowerCase("pt-BR") || "—";
+  const vendorKey = (row: QueueRow) => row.supplier_id || row.supplier.trim().toLocaleLowerCase("pt-BR") || "—";
   const vendors = [...new Set(rows.filter((r) => r.status === "ordered").map(vendorKey))];
   const visible = rows.filter((row) => row.status === tab && (!grouping || !vendor || vendorKey(row) === vendor));
   const selectedRows = visible.filter((r) => selected.includes(r.id));

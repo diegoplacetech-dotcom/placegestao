@@ -8,6 +8,7 @@ import { imeiCheckError, imeiCheckLabels, imeiCheckNotes, imeiForConsulta, ImeiC
 import { IntakeFace, intakeFaces, IntakePhotos, PatternInput } from "./WorkOrderIntake";
 import "./work-orders.css";
 import { printReceipt, receiptDate } from "./Receipt";
+import { PartSupplierField } from "./Suppliers";
 import { PartAction, RequestedPart } from "./PartPurchases";
 import { orderIdentity, printThermalLabels } from "./ThermalLabels";
 import { ReturnPart } from "./ReturnPart";
@@ -857,7 +858,7 @@ export function WorkOrders({
       work_order_id: selectedOrder.id,
       product_id: product.id,
       description: product.name,
-      supplier: partDraft.supplier.trim(),
+      supplier_id: partDraft.supplier,
       quantity: Number(partDraft.quantity),
       unit_cost: Number(partDraft.unit_cost),
       unit_price: Number(partDraft.unit_price),
@@ -1293,7 +1294,8 @@ export function WorkOrders({
                   <option value="">Selecione o produto</option>{catalog.map((product) => <option value={product.id} key={product.id}>{product.name} · {product.sku} · estoque {product.stock}</option>)}
                 </select></label>
                 <button type="button" className="button secondary" disabled={!canEdit || saving} onClick={() => createPart(true)}>+ Cadastrar produto</button>
-                <label>Fornecedor<input value={partDraft.supplier} onChange={(event) => setPartDraft({ ...partDraft, supplier: event.target.value })} /></label>
+                <PartSupplierField supabase={supabase} disabled={!canEdit || saving} value={partDraft.supplier}
+                  onChange={supplier => setPartDraft(current => ({ ...current, supplier }))} />
                 <label>Quantidade<input type="number" required min="1" step="1" value={partDraft.quantity} onChange={(event) => setPartDraft({ ...partDraft, quantity: event.target.value })} /></label>
                 <label>Custo unitário<input type="number" required min="0" step="0.01" value={partDraft.unit_cost} onChange={(event) => setPartDraft({ ...partDraft, unit_cost: event.target.value })} /></label>
                 <label>Preço unitário<input type="number" required min="0" step="0.01" value={partDraft.unit_price} onChange={(event) => setPartDraft({ ...partDraft, unit_price: event.target.value })} /></label>

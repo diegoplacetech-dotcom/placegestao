@@ -152,8 +152,14 @@ test("finance drafts preserve real sales and work-order migrations and their per
     assert.equal((await db.query("select stock from public.products where id=$1", [product])).rows[0].stock, stockBefore);
     assert.equal((await db.query("select count(*)::int as total from public.purchase_receipt_items where receipt_id=$1", [receipt])).rows[0].total, 1);
     await db.exec("set role authenticated");
-    const request = (id) => db.query(`insert into public.work_order_parts
-      (work_order_id,product_id,description,quantity,created_by) values ($1,$2,'Tela',3,$3) returning id`, [order,id,admin]);
+    const partVendor = (await db.query("select id from public.suppliers where tax_id='12345678909'")).rows[0].id;
+    const request = (id, supplier=partVendor) => db.query(`insert into public.work_order_parts
+      (work_order_id,product_id,description,quantity,created_by,supplier_id) values ($1,$2,'Tela',3,$3,$4) returning id,supplier`, [order,id,admin,supplier]);
+    await assert.rejects(request(product,null), /fornecedor cadastrado/);
+    await assert.rejects(request(product,crypto.randomUUID()), /fornecedor cadastrado/);
+    await db.query("update public.suppliers set is_active=false where id=$1",[partVendor]);
+    await assert.rejects(request(product), /fornecedor cadastrado/);
+    await db.query("update public.suppliers set is_active=true where id=$1",[partVendor]);
     await assert.rejects(request(null), /work_order_part_catalog/);
     await assert.rejects(db.query(`insert into public.work_order_items(work_order_id,item_type,description,quantity,created_by)
       values ($1,'part','Sem cadastro',1,$2)`, [order,admin]), /work_order_item_catalog/);
@@ -163,7 +169,9 @@ test("finance drafts preserve real sales and work-order migrations and their per
     const stock = async () => (await db.query("select stock from public.products where id=$1",[product])).rows[0].stock;
     await assert.rejects(receive(0,1,30), /pedido/i);
     await assert.rejects(db.query("update public.work_order_parts set status='received' where id=$1",[part]), /permission denied/);
-    await db.query("select public.order_requested_part($1,$2,'Fornecedor')",[part,product]);
+    await assert.rejects(db.query("select public.order_requested_part($1,$2,'')",[part,product]),/fornecedor cadastrado/);
+    await db.query("select public.order_requested_part($1,$2,$3)",[part,product,partVendor]);
+    assert.equal((await db.query("select supplier from public.work_order_parts where id=$1",[part])).rows[0].supplier,"Fornecedor teste");
     assert.equal(await stock(), stockBefore);
     await assert.rejects(receive(0,4,30), /quantidade/i);
     await assert.rejects(receive(0,1,0), /valor/i);
@@ -182,7 +190,7 @@ test("finance drafts preserve real sales and work-order migrations and their per
       from public.work_order_part_receipts r left join public.finance_entries f on f.id=r.finance_entry_id
       where r.part_id=$1`,[part])).rows[0], {receipts:2,payables:1,amount:61});
     const ids = [(await request(product)).rows[0].id, (await request(product)).rows[0].id];
-    for (const id of ids) await db.query("select public.order_requested_part($1,$2,'Fornecedor teste')",[id,product]);
+    for (const id of ids) await db.query("select public.order_requested_part($1,$2,$3)",[id,product,partVendor]);
     const invoice = {
       p_request_id:"94949494-9494-4494-8494-949494949494", p_source:"manual", p_access_key:null,
       p_supplier_name:"Fornecedor teste", p_supplier_document:"12345678909", p_invoice_number:"22",
