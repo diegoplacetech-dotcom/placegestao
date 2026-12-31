@@ -1032,7 +1032,7 @@ function ManagementApp() {
     return (
       <main className="setup-screen">
         <div className="setup-card">
-          <div className="brand-mark">P</div>
+          <img className="brand-mark" src="/placetech-symbol.jpeg" alt="Placetech" />
           <span className="eyebrow">PLACETECH GESTÃO</span>
           <h1>Seu próximo passo começa aqui.</h1>
           <p>Adicione as credenciais públicas do seu projeto Supabase para habilitar o acesso ao sistema.</p>
@@ -1051,7 +1051,7 @@ function ManagementApp() {
     return (
       <main className="login-screen">
         <section className="login-aside">
-          <div className="brand-lockup"><div className="brand-mark">P</div><span>Placetech<span className="brand-light"> Gestão</span></span></div>
+          <img className="brand-lockup" src="/placetech.png" alt="Placetech Gestão" />
           <div className="login-message">
             <span className="eyebrow">GESTÃO PARA QUEM FAZ ACONTECER</span>
             <h1>Sua operação,<br />mais organizada.</h1>
@@ -1292,7 +1292,9 @@ function ManagementApp() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand-lockup"><div className="brand-mark">P</div><span>Placetech<span className="brand-light"> Gestão</span></span></div>
+        <picture className="sidebar-logo"><source media="(max-width: 760px)" srcSet="/placetech-symbol.jpeg" />
+          <img className="brand-lockup" src="/placetech.png" alt="Placetech Gestão" />
+        </picture>
         <div className="sidebar-label">MENU PRINCIPAL</div>
         <nav className="nav-list" aria-label="Menu principal">
           {pages.filter((item) => item !== "Financeiro" || financeEnabled).map((item) => (

@@ -157,7 +157,7 @@ export function Storefront({supabase}:{supabase: SupabaseClient}) {
     finally { setBusy(false); }
   }
   return <main className="store">
-    <header>{data.logo && <img src={data.logo} alt="" />}<strong>{data.company || "Placetech"}</strong>
+    <header><img src={data.logo || "/placetech-symbol.jpeg"} alt="" /><strong>{data.company || "Placetech"}</strong>
       <button className="store-primary" onClick={()=>dialog.current?.showModal()}>Carrinho ({count})</button>
     </header>
     <div className="store-search"><h1>Catálogo</h1>
