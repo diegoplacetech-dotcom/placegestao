@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, type FormEvent } from "react";
-import {createClient, type SupabaseClient} from "@supabase/supabase-js";
+import {createClient, FunctionsHttpError, type SupabaseClient} from "@supabase/supabase-js";
 import { fetchAll } from "./customer-history";
 import "./sale-history.css";
 
@@ -7,7 +7,7 @@ type Sale = {
   id:string; sale_number:number; sale_type:"pdv"|"nfce"; customer_name:string|null; total_amount:number;
   payment_status:"paid"|"partial"|"pending"; created_at:string;
   nfce_status:"not_requested"|"awaiting_provider"|"processing"|"authorized"|"rejected"|"cancelled";
-  cancelled_at:string|null; cancellation_reason:string|null; cancelled_by:string|null;
+  cancelled_at:string|null; cancellation_reason:string|null; cancelled_by:string|null; cancellation_requested_by:string|null;
   reversed_amount:number|null;
 };
 type Item={id:string;sku:string;product_name:string;quantity:number;unit_price:number;line_total:number};
@@ -30,9 +30,10 @@ export function SaleHistory({printError,client,role,close,refresh,printSale,paym
   const [term,setTerm]=useState("");
   const [filter,setFilter]=useState("all");
   const [selected,select]=useState<Sale|null>(null);
-  const [details,setDetails]=useState<{items:Item[];payments:Payment[];actor?:string}|null>(null);
+  const [details,setDetails]=useState<{items:Item[];payments:Payment[];actor?:string;requester?:string}|null>(null);
   const [reason,setReason]=useState("");
-  const [preview,setPreview]=useState<{received:number;outstanding:number;challenge:string}|null>(null);
+  const [preview,setPreview]=useState<{received:number;outstanding:number;challenge:string;admins?:{id:string;name:string}[]}|null>(null);
+  const delegated=role==="sales";
   const dialog=useRef<HTMLDialogElement>(null);
   const [dialogError,setDialogError]=useState("");
   const [saving,setSaving]=useState(false);
@@ -45,7 +46,7 @@ export function SaleHistory({printError,client,role,close,refresh,printSale,paym
     let active=true;
     setLoading(true);setError("");
     const timer=setTimeout(async()=>{
-      let query=client.from("sales").select("id,sale_number,sale_type,customer_name,total_amount,payment_status,nfce_status,created_at,cancelled_at,cancellation_reason,cancelled_by,reversed_amount",{count:"exact"});
+      let query=client.from("sales").select("id,sale_number,sale_type,customer_name,total_amount,payment_status,nfce_status,created_at,cancelled_at,cancellation_reason,cancelled_by,cancellation_requested_by,reversed_amount",{count:"exact"});
       const text=term.trim();
       if(/^#?\d+$/.test(text)) query=query.eq("sale_number",text.replace("#",""));
       else if(text) query=query.ilike("customer_name","%"+text.replace(/[\\%_]/g,"\\$&")+"%");
@@ -68,9 +69,11 @@ export function SaleHistory({printError,client,role,close,refresh,printSale,paym
       fetchAll<Item>((a,b)=>client.from("sale_items").select("id,sku,product_name,quantity,unit_price,line_total").eq("sale_id",id).order("id").range(a,b)),
       fetchAll<Payment>((a,b)=>client.from("sale_payments").select("id,payment_method,amount,installment_count").eq("sale_id",id).order("id").range(a,b)),
       selected.cancelled_by ? client.from("profiles").select("full_name").eq("id",selected.cancelled_by).maybeSingle():null,
-    ]).then(([items,payments,actor])=>{
+      selected.cancellation_requested_by && selected.cancellation_requested_by!==selected.cancelled_by
+        ? client.from("profiles").select("full_name").eq("id",selected.cancellation_requested_by).maybeSingle():null,
+    ]).then(([items,payments,actor,requester])=>{
       if(!items.length || !payments.length) throw new Error();
-      if(active) setDetails({items,payments,actor:actor?.data?.full_name});
+      if(active) setDetails({items,payments,requester:requester?.data?.full_name,actor:actor?.data?.full_name});
     }).catch(()=>{if(active)setError("Não foi possível conferir os itens e pagamentos. Volte à lista e tente novamente.");});
     return ()=>{active=false;};
   },[client,selected]);
@@ -84,6 +87,7 @@ export function SaleHistory({printError,client,role,close,refresh,printSale,paym
     try {
       const {data,error}=await client.rpc("preview_pdv_cancellation",{p_sale_id:selected.id});
       if(error || !data?.challenge){setError(error?.code==="P0001"?error.message:"Não foi possível conferir os saldos.");return;}
+      if(delegated && !data.admins?.length){setError("Não há administrador disponível para autorizar.");return;}
       setPreview(data);
       dialog.current?.showModal();
     } finally {setSaving(false);}
@@ -96,22 +100,37 @@ export function SaleHistory({printError,client,role,close,refresh,printSale,paym
     const password=input.value;
     input.value="";
     setSaving(true);setDialogError("");
-    // A segunda sessão existe só em memória. A sessão original continua autorizando o caixa.
-    const verifier=createClient(import.meta.env.VITE_SUPABASE_URL!,import.meta.env.VITE_SUPABASE_ANON_KEY!,
-      {auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:crypto.randomUUID()}});
     try{
-      const {data:{user}}=await client.auth.getUser();
-      if(!user?.email){setDialogError("Confira a sessão antes de prosseguir.");return;}
-      const login=await verifier.auth.signInWithPassword({email:user.email,password});
-      if(login.error || login.data.user?.id!==user.id){
-        setDialogError(login.error?.status===429?"Aguarde antes de tentar novamente.":"Não foi possível confirmar sua senha.");return;
-      }
-      const claims=await verifier.auth.getClaims();
-      if(!claims.data?.claims.session_id){setDialogError("Não foi possível verificar a sessão.");return;}
-      const {data,error}=await client.rpc("cancel_pdv_sale",{p_sale_id:selected.id,p_reason:reason.trim(),
-        p_challenge:preview.challenge,p_password_session:claims.data.claims.session_id});
-      if(error || data!==selected.id){
-        setDialogError(error?.code==="P0001"?error.message:"Cancelamento não confirmado. Atualize o histórico antes de tentar novamente.");return;
+      if(delegated){
+        const selectedAdmin=event.currentTarget.elements.namedItem("admin") as HTMLSelectElement|null;
+        const {data,error}=await client.functions.invoke("pdv-approve",{body:{
+          sale:selected.id,challenge:preview.challenge,admin:selectedAdmin?.value??preview.admins?.[0]?.id,
+          password,reason:reason.trim()
+        }});
+        if(error || data?.sale!==selected.id){
+          const body=error instanceof FunctionsHttpError ? await error.context.json().catch(()=>null) : null;
+          setDialogError(body?.message??"Não foi possível autorizar. Confira o histórico antes de repetir.");
+          return;
+        }
+      } else {
+        // A segunda sessão existe só em memória. A sessão original continua autorizando o caixa.
+        const verifier=createClient(import.meta.env.VITE_SUPABASE_URL!,import.meta.env.VITE_SUPABASE_ANON_KEY!,
+          {auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:crypto.randomUUID()}});
+        try{
+          const {data:{user}}=await client.auth.getUser();
+          if(!user?.email){setDialogError("Confira a sessão antes de prosseguir.");return;}
+          const login=await verifier.auth.signInWithPassword({email:user.email,password});
+          if(login.error || login.data.user?.id!==user.id){
+            setDialogError(login.error?.status===429?"Aguarde antes de tentar novamente.":"Não foi possível confirmar sua senha.");return;
+          }
+          const claims=await verifier.auth.getClaims();
+          if(!claims.data?.claims.session_id){setDialogError("Não foi possível verificar a sessão.");return;}
+          const {data,error}=await client.rpc("cancel_pdv_sale",{p_sale_id:selected.id,p_reason:reason.trim(),
+            p_challenge:preview.challenge,p_password_session:claims.data.claims.session_id});
+          if(error || data!==selected.id){
+            setDialogError(error?.code==="P0001"?error.message:"Cancelamento não confirmado. Atualize o histórico antes de tentar novamente.");return;
+          }
+        } finally {await verifier.auth.signOut({scope:"local"}).catch(()=>{});}
       }
       dialog.current?.close();
       open(null);
@@ -119,10 +138,10 @@ export function SaleHistory({printError,client,role,close,refresh,printSale,paym
       reload(v=>v+1);
       try {await refresh();} catch {setNotice("Venda cancelada. Atualize o sistema para consultar os novos saldos.");}
     } catch {setDialogError("Falha de conexão. Atualize o histórico para conferir a situação da venda.");}
-    finally {setSaving(false);await verifier.auth.signOut({scope:"local"}).catch(()=>{});}
+    finally {setSaving(false);}
   }
 
-  const canCancel=["admin","manager"].includes(role);
+  const canCancel=["admin","manager","sales"].includes(role);
   return <section className="panel data-panel sale-history">
     <div className="panel-heading"><div><h2>{selected?"Venda #"+selected.sale_number:"Histórico de vendas"}</h2>
       <p>{selected?date(selected.created_at):"Selecione uma venda para conferir cliente, produtos e pagamento."}</p></div>
@@ -155,7 +174,7 @@ export function SaleHistory({printError,client,role,close,refresh,printSale,paym
       <div className="history-summary"><div>Cliente<strong>{selected.customer_name||"Consumidor não identificado"}</strong></div>
         <div>Total<strong>{money(selected.total_amount)}</strong></div>
         <div>Situação<strong>{selected.cancelled_at?"Cancelada":paymentLabel(selected.payment_status)}</strong></div></div>
-      {selected.cancelled_at && <div className="history-void">Cancelada em {date(selected.cancelled_at)} {details?.actor && "por "+details.actor} · Estorno interno de {money(selected.reversed_amount??0)} · {selected.cancellation_reason}</div>}
+      {selected.cancelled_at && <div className="history-void">Cancelada em {date(selected.cancelled_at)} {details?.actor && "por "+details.actor} {details?.requester && "· Solicitada por "+details.requester} · Estorno interno de {money(selected.reversed_amount??0)} · {selected.cancellation_reason}</div>}
       {!details ? !error && <p>Carregando detalhes…</p>:<>
         <div className="table-wrap"><table><thead><tr><th>PRODUTO</th><th>SKU</th><th>QTD.</th><th>UNITÁRIO</th><th>SUBTOTAL</th></tr></thead>
           <tbody>{details.items.map(i=><tr key={i.id}><td>{i.product_name}</td><td>{i.sku}</td><td>{i.quantity}</td><td>{money(i.unit_price)}</td><td>{money(i.line_total)}</td></tr>)}</tbody></table></div>
@@ -163,7 +182,7 @@ export function SaleHistory({printError,client,role,close,refresh,printSale,paym
         {details.payments.map(p=><div key={p.id}>{methods[p.payment_method]??p.payment_method} · {p.installment_count}x · {money(p.amount)}</div>)}
         {!selected.cancelled_at && <div className="history-actions">
           <button className="button secondary" disabled={saving} onClick={()=>void printSale(selected)}>Imprimir 80 mm</button>
-          {canCancel && <button className="button danger" disabled={saving} onClick={()=>void prepare()}>Cancelar venda</button>}
+          {canCancel && <button className="button danger" disabled={saving} onClick={()=>void prepare()}>{delegated?"Solicitar cancelamento":"Cancelar venda"}</button>}
         </div>}
         <dialog ref={dialog} className="checkout-document" aria-labelledby="cancel-title"
           onCancel={e=>{if(saving)e.preventDefault();}} onClose={()=>setPreview(null)}>
@@ -176,7 +195,14 @@ export function SaleHistory({printError,client,role,close,refresh,printSale,paym
             </div>
             <p>Todos os produtos voltarão ao estoque. A devolução de dinheiro ao cliente e o cancelamento de boletos no banco ou de documentos na SEFAZ devem ser tratados separadamente.</p>
             <label>Motivo do cancelamento<textarea required maxLength={500} value={reason} onChange={e=>setReason(e.target.value)} disabled={saving}/></label>
-            <label>Sua senha de gerente ou administrador<input type="password" name="password" autoComplete="current-password" required disabled={saving}/></label>
+            {delegated && preview.admins && preview.admins.length>1 && <label>Administrador responsável
+              <select name="admin" required defaultValue="" disabled={saving}>
+                <option value="">Selecione o administrador</option>
+                {preview.admins.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
+              </select></label>}
+            <label>{delegated?"Senha do administrador":"Sua senha de gerente ou administrador"}
+              <input type="password" name="password" autoComplete={delegated?"off":"current-password"} required disabled={saving}/>
+            </label>
             {dialogError && <p role="alert" className="alert error">{dialogError}</p>}
             <div className="history-actions"><button className="button secondary" type="button" disabled={saving} onClick={()=>dialog.current?.close()}>Não, voltar</button>
               <button className="button danger" disabled={saving||!reason.trim()}>{saving?"Cancelando…":"Sim, cancelar venda"}</button></div>

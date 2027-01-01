@@ -5,6 +5,7 @@ export async function checkCancellation(db,admin,staff,customer,product) {
   await db.exec("begin");
   await db.exec(`create table auth.sessions(id uuid primary key,user_id uuid,created_at timestamptz default clock_timestamp(),not_after timestamptz);
     create table auth.mfa_amr_claims(session_id uuid,authentication_method text);
+    create table auth.mfa_factors(user_id uuid,status text);
     create function auth.jwt() returns jsonb language sql stable as $$ select current_setting('test.claims',true)::jsonb $$;`);
   const migration=await readFile(new URL("../supabase/pdv_cancellation.sql",import.meta.url),"utf8");
   await db.exec(migration.replace(/^begin;$/m,"").replace(/^commit;$/m,""));
@@ -65,5 +66,43 @@ export async function checkCancellation(db,admin,staff,customer,product) {
   assert.equal((await row("select count(*)::int n from public.finance_entries where cancelled_at is not null and settled_amount=0 and cancelled_by=$1",[admin])).n,4);
   assert.equal((await row("select count(*)::int n from public.finance_reversals where created_by=$1",[admin])).n,2);
   await denied(()=>row("select public.mark_receivable_paid($1)",[payment.rid]),/cancelado/);
+  await db.exec("reset role");
+  await db.query("update public.profiles set role='sales' where id=$1",[staff]);
+  const manager=crypto.randomUUID();
+  await db.query("insert into auth.users(id,email) values($1,'manager@example.test')",[manager]);
+  await db.query("update public.profiles set role='manager' where id=$1",[manager]);
+  const sellerSession=await login(staff);
+  const another=(await row("select public.create_sale($1,'pdv',$2,$3::jsonb,$4::jsonb) sale",[
+    crypto.randomUUID(),customer,JSON.stringify([{product_id:product,quantity:1}]),
+    JSON.stringify([{method:"cash",amount:100,installments:1}])])).sale.sale_id;
+  const q=(await row("select public.preview_pdv_cancellation($1) c",[another])).c;
+  assert.equal(q.admins.length,1);
+  assert.equal(q.admins[0].id,admin);
+  const approve=()=>row("select public.cancel_pdv_sale($1,'Teste de autorização',$2,null) as id",[another,q.challenge]);
+  await denied(approve,/administradores/);
+  const lookup=async who=>(await row("select public.pdv_approval_target($1,$2,$3,$4,$5) email",
+    [staff,sellerSession,another,q.challenge,who])).email;
+  await denied(()=>lookup(admin),/permission denied/);
+  await db.exec("reset role; set role service_role");
+  assert.equal(await lookup(manager),null);
+  assert.equal(await lookup(admin),"admin@example.test");
+  await db.exec("savepoint limit_test");
+  for(let i=0;i<4;i++) await lookup(admin);
+  assert.equal(await lookup(admin),null);
+  await db.exec("rollback to limit_test");
+  await login(manager);
+  await denied(approve,/administrador/);
+  await login(admin);
+  await db.exec("reset role");
+  await db.query("insert into auth.mfa_factors values($1,'verified')",[admin]);
+  await db.exec("set role authenticated");
+  await denied(approve,/administrador/);
+  await db.exec("reset role; delete from auth.mfa_factors; set role authenticated");
+  assert.equal(await stock(),initial-1);
+  assert.equal((await approve()).id,another);
+  assert.deepEqual(await row("select cancelled_by,cancellation_requested_by from public.sales where id=$1",[another]),
+    {cancelled_by:admin,cancellation_requested_by:staff});
+  assert.equal(await stock(),initial);
+  await denied(approve,/senha/);
   await db.exec("rollback");
 }
