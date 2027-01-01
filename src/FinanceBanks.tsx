@@ -16,7 +16,8 @@ const columns = ["id","revision","is_active",...Object.keys(blank)].join(",");
 const newBank = ():Bank=>({...blank,id:crypto.randomUUID(),revision:-1,is_active:true});
 const bankTypes = {checking:"Corrente",savings:"Poupança",payment:"Pagamento"};
 
-export function FinanceBanks({supabase,disabled,reload,setBusy}:{
+export function FinanceBanks({admin,supabase,disabled,reload,setBusy}:{
+  admin:boolean;
   supabase:SupabaseClient; disabled:boolean; reload:()=>Promise<boolean>; setBusy:(state:boolean)=>void;
 }) {
   const [rows,setRows]=useState<Bank[]>([]);
@@ -38,7 +39,24 @@ export function FinanceBanks({supabase,disabled,reload,setBusy}:{
     finally {setLoading(false);}
   },[supabase]);
   useEffect(()=>{void load();},[load]);
+  const [result,setResult]=useState("");
+  async function testConnection(row:Bank) {
+    setBusy(true);setResult("Testando conexão…");setNotice("");setError("");
+    try {
+      const {data:{session}}=await supabase.auth.getSession();
+      if(!session) throw new Error();
+      const response=await fetch("/api/sicoob",{
+        method:"POST", headers:{Authorization:"Bearer "+session.access_token,"Content-Type":"application/json"},
+        body:JSON.stringify({id:row.id,revision:row.revision,environment:row.api_environment}),
+        signal:AbortSignal.timeout(15000),redirect:"error",
+      });
+      const data=await response.json();
+      setResult(row.name+" · "+data.message);
+    } catch {setResult("Teste indisponível. Confira sua sessão e a configuração do servidor.");}
+    finally {setBusy(false);}
+  }
   function start(row?:Bank) {
+    setResult("");
     setNotice("");setError("");
     const next=newBank();
     if(row){
@@ -92,6 +110,7 @@ export function FinanceBanks({supabase,disabled,reload,setBusy}:{
       {!bank && <div className="purchase-actions"><button className="text-button" disabled={disabled || loading} onClick={()=>{setError("");void load();}}>Atualizar</button>
         <button className="button primary" disabled={disabled || loading} onClick={()=>start()}>+ Nova conta bancária</button></div>}
     </div>
+    {result && <p className="bank-info" role="status">{result}</p>}
     {notice && <div role="status" className="alert success">{notice}</div>}
     {loading && <p>Carregando contas…</p>}
     {!bank && !loading && (!rows.length ? <p>Nenhuma conta bancária cadastrada.</p> :
@@ -101,7 +120,12 @@ export function FinanceBanks({supabase,disabled,reload,setBusy}:{
           <td>{row.agency||"—"}</td><td>{row.account_number?"•••• "+row.account_number.slice(-4):"—"}</td>
           <td>{!row.bank_code?"Dados pendentes":row.billing_contract?"Com contrato":"Sem contrato"}</td>
           <td>{row.is_active?"Ativa":"Inativa"}</td>
-          <td><button className="text-button" disabled={disabled} onClick={()=>start(row)}>{row.bank_code?"Editar":"Completar cadastro"}</button></td>
+          <td><button className="text-button" disabled={disabled} onClick={()=>start(row)}>{row.bank_code?"Editar":"Completar cadastro"}</button>
+            {admin && row.is_active && row.bank_code==="756" &&
+              <button className="text-button" disabled={disabled} onClick={()=>testConnection(row)}>
+                {row.api_environment==="sandbox"?"Testar Sandbox":"Testar autenticação em produção"}
+              </button>}
+          </td>
         </tr>)}</tbody></table></div>)}
     {bank && <form onSubmit={save} autoComplete="off">
       <fieldset disabled={disabled} className="purchase-fields">

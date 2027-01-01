@@ -195,7 +195,7 @@ export function Finance({ initialDirection, supabase, userId, role, refreshAppDa
     </nav>
     {loading && <div className="loading-inline">Carregando financeiro…</div>}
     {!loading && !loaded && <button className="button secondary" type="button" onClick={() => void load()}>Tentar carregar novamente</button>}
-    {loaded && tab === "bank_account" && <FinanceBanks supabase={supabase} disabled={busy || pending || loading} reload={load} setBusy={setBusy} />}
+    {loaded && tab === "bank_account" && <FinanceBanks admin={role==="admin"} supabase={supabase} disabled={busy || pending || loading} reload={load} setBusy={setBusy} />}
     {loaded && (tab === "category" || tab === "cost_center") && <FinanceDictionaries key={tab} kind={tab} data={data} busy={busy || pending} run={run} />}
     {loaded && tab === "entries" && (formOpen ? <FinanceEntryForm direction={direction} key={editingId || "new"} data={data} entry={editing} canAdjust={canAdjust} busy={busy || pending} run={run} onClose={() => { setFormOpen(false); setEditingId(""); }} />
       : selected ? <FinanceEntryDetails key={selected.id} supabase={supabase} userId={userId} data={data} entry={selected} canAdjust={canAdjust} busy={busy || pending} run={run} setError={setError}

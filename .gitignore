@@ -5,3 +5,7 @@ dist
 !.env.example
 npm-debug.log*
 *.tsbuildinfo
+*.pfx
+*.p12
+*.key
+*.pem
