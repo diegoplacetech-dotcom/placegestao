@@ -1226,14 +1226,18 @@ function ManagementApp() {
           <div className="panel-heading"><div><h2>Pagamento</h2><p>É possível dividir o total entre diferentes formas.</p></div></div>
           <div className="sales-payment-form">
             <div className="sale-customer-control">
-              <label>Buscar cliente por documento
+              <div className="sale-document-search">
+                <label>Documento
                 <select aria-label="Tipo de documento para buscar cliente" value={saleDocumentKind} onChange={(event) => { setSaleDocumentKind(event.target.value as CustomerKind); setSaleDocument(""); }}>
                   <option value="individual">CPF</option><option value="company">CNPJ</option>
                 </select>
+                </label>
+                <label>Buscar por {saleDocumentKind === "company" ? "CNPJ" : "CPF"}
                 <CustomerDocumentInput supabase={supabase} kind={saleDocumentKind} value={saleDocument} onChange={setSaleDocument}
                   onFound={(customer) => { setSaleCustomerId(customer.id); setSaleError(""); void loadData(); }} />
-              </label>
-              <label>Cliente <span className="optional">(obrigatório para boleto e fiado)</span>
+                </label>
+              </div>
+              <label><span>Cliente <span className="optional">(obrigatório para boleto e fiado)</span></span>
                 <select value={saleCustomerId} onChange={(event) => {
                   const customer = customers.find((item) => item.id === event.target.value);
                   setSaleCustomerId(event.target.value);

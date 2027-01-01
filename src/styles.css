@@ -296,8 +296,19 @@ td strong{color:var(--text);font-size:11px;font-weight:600}
 .finance .form-section h3{margin:0;color:var(--ink);font:700 12px Manrope,sans-serif}
 .finance .form-section button{justify-self:start}
 @media(max-width:500px){.finance-filters{padding:12px}}
-.sale-customer-control{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
-.sale-add-customer{height:39px;padding:0 12px;white-space:nowrap;font-size:10px}
+.checkout-panel .sales-payment-form{container-type:inline-size;grid-template-columns:minmax(0,1fr)}
+.sale-customer-control{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px 8px}
+.sale-document-search{grid-column:1/-1;display:grid;grid-template-columns:90px minmax(0,1fr);gap:8px}
+.sale-customer-control label{min-width:0;grid-template-columns:minmax(0,1fr)}
+.sale-customer-control :is(select,input){width:100%}
+.sale-add-customer{height:39px;padding:0 12px;white-space:nowrap;font-size:11px}
+@container (max-width:380px){
+  .sale-customer-control{grid-template-columns:minmax(0,1fr)}
+  .sale-add-customer{width:100%}
+}
+@container (max-width:242px){
+  .sale-document-search{grid-template-columns:minmax(0,1fr)}
+}
 .payment-lines{display:grid;gap:10px}
 .payment-line{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px;border:1px solid var(--line);border-radius:8px}
 .payment-line-heading{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;color:var(--text);font-size:11px}
