@@ -85,6 +85,7 @@ test("finance drafts preserve real sales and work-order migrations and their per
     assert.equal((await db.query("select count(*)::int as total from public.finance_entries")).rows[0].total, 2);
     const saleEntry = (await db.query("select id from public.finance_entries where source_type='sale_receivable'")).rows[0].id;
     const orderEntry = (await db.query("select id from public.finance_entries where source_type='work_order_payment'")).rows[0].id;
+    await (await import("./pdv-cancellation-check.mjs")).checkCancellation(db,admin,staff,customer,product);
     await db.exec("set role authenticated");
     await db.exec("begin");
     for (const kind of ["pdv","nfce"]) {

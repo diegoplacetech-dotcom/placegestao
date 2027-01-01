@@ -1,0 +1,35 @@
+.pdv-keys { padding:10px 20px 0; }
+.checkout-panel .pdv-heading { flex-wrap:wrap;gap:12px; }
+.pdv-heading > div { flex:1 1 220px; }
+.pdv-heading .button { flex:none;white-space:nowrap; }
+.sale-history .panel-heading,.sale-history .history-actions,.history-summary,.history-nav,.history-legend {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;
+}
+.sale-history .history-controls { grid-template-columns:minmax(0,2fr) minmax(120px,1fr) auto;align-items:end; }
+.sale-history .history-controls label { min-width:0; }
+.sale-history .history-controls input { width:100%; }
+.history-legend,.history-nav,.history-details {padding:14px 20px;font-size:13px}
+.history-legend {justify-content:flex-start;padding-top:0}
+.history-void {display:inline-block;color:#982636;background:#ffe1e5;border-radius:6px;padding:5px 9px;font-weight:600;overflow-wrap:anywhere}
+.sale-history .void-row td {background:#fff5f6;color:#8b2533}
+.sale-history tbody tr:has(button) {cursor:pointer}
+.sale-history tbody tr:has(button):hover td {background:#fff5dc}
+.history-details,.history-confirm {display:grid;gap:14px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.history-summary {background:#fafafa;padding:16px;border-radius:10px}
+.history-summary strong {display:block;margin-top:6px;font-size:15px;overflow-wrap:anywhere}
+.history-details h3 {margin:0}
+.history-confirm label {display:grid;gap:6px;font-size:13px;font-weight:600}
+.history-confirm :is(input,textarea) {width:100%;min-width:0;border:1px solid #ccc;border-radius:6px;padding:10px;font:inherit}
+.history-confirm textarea {min-height:62px;resize:vertical}
+.sale-history .button.danger {background:#ad2133;color:white}
+.sale-history .button.danger:hover {background:#841728}
+@media(max-width:680px){
+  .pdv-heading .button { width:100%; }
+  .sale-history .history-nav { display:grid;grid-template-columns:1fr 1fr;gap:6px; }
+  .history-nav span { grid-area:1/1/2/3;text-align:center; }
+  .sale-history .history-nav .button { padding:0 6px; }
+  .sale-history .history-controls {grid-template-columns:minmax(0,1fr)}
+  .sale-history .history-actions button {width:100%}
+  .sale-history .panel-heading {align-items:start}
+  .history-details {padding:12px}
+}

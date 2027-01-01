@@ -79,7 +79,7 @@ export function NfeDrafts({ supabase, customers, products }: {
     }
     setSalesLoading(true);
     void fetchAll<SaleOption>((start, end) => supabase.from("sales")
-      .select("id,sale_number,sale_type,total_amount,created_at")
+      .select("id,sale_number,sale_type,total_amount,created_at").is("cancelled_at",null)
       .eq("customer_id", form.customer_id).order("created_at", { ascending: false }).order("id").range(start, end))
       .then((rows) => { if (active) setSales(rows); }, (issue: unknown) => {
         if (active) setSalesError(`Não foi possível consultar as vendas: ${issue instanceof Error ? issue.message : "Erro desconhecido."}`);

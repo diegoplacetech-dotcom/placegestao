@@ -20,6 +20,12 @@ const data={
 };
 const pay=ledgerRows(data,"payable","2027-01-01");
 const receive=ledgerRows(data,"receivable","2027-01-01");
+test("cancelled PDV receivables stay in the cancellation history only",()=>{
+  const row={...pay.at(-1),entry:{...pay.at(-1).entry,source_type:"sale_receivable"}};
+  assert.equal(matchesStatus(row,"all"),false);
+  assert.equal(matchesStatus(row,"open"),false);
+  assert.equal(matchesStatus(row,"cancelled"),true);
+});
 test("separates sides and only counts overdue balances, including partial amounts",()=>{
   assert.equal(pay.length,5);
   assert.deepEqual(receive.map(r=>r.entry.id),["r"]);

@@ -16,7 +16,7 @@ import { Finance } from "./FinancePage";
 import { ProductImageEditor, ProductImagePicker, ProductThumbnail, useProductImageUrls } from "./ProductImages";
 import { saveProductImage, validateProductImage } from "./product-image";
 import { CustomerKind, documentDigits, formatTaxId, hasValidCustomerDocument, isValidCnpj, isValidCpf, normalizeTaxId } from "./customer-document";
-import { mergeReceivableBalances } from "./finance";
+import { SaleHistory } from "./SaleHistory";
 import { CreateTeamUser, PasswordSetup, pendingPasswordRole } from "./TeamAccess";
 import { formatPostalCode, lookupPostalCode, PostalAddress } from "./postal-code";
 import { CustomerSearchField, matchesCustomer } from "./customer-search";
@@ -110,16 +110,6 @@ type Sale = {
   payment_status: "paid" | "partial" | "pending";
   nfce_status: "not_requested" | "awaiting_provider" | "processing" | "authorized" | "rejected" | "cancelled";
   created_at: string;
-};
-type Receivable = {
-  id: string;
-  sale_number: number;
-  customer_name: string;
-  installment_number: number;
-  amount: number;
-  financial_amount: number;
-  settled_amount: number;
-  due_date: string;
 };
 type CartItem = { product_id: string; quantity: number };
 type PaymentDraft = {
@@ -221,9 +211,7 @@ function ManagementApp() {
   const [services, setServices] = useState<Service[]>([]);
   const [team, setTeam] = useState<Profile[]>([]);
   const [dashboardRevision, setDashboardRevision] = useState(0);
-  const [sales, setSales] = useState<Sale[]>([]);
-  const [receivables, setReceivables] = useState<Receivable[]>([]);
-  const [receivablesAvailable, setReceivablesAvailable] = useState<boolean | null>(null);
+  const [showSales,setShowSales]=useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -296,45 +284,29 @@ function ManagementApp() {
     if (!supabase || !session || session.user.role === pendingPasswordRole) return;
     setLoading(true);
     setError("");
-    setReceivablesAvailable(null);
     try {
       if (overview) {
         const profile = await supabase.from("profiles").select("id,full_name,role,created_at").eq("id",session.user.id).single();
         if (profile.error) throw profile.error;
         if (["technician","finance"].includes(profile.data.role)) {
           setTeam([profile.data]);
-          setCustomers([]); setProducts([]); setServices([]); setSales([]); setReceivables([]);
+          setCustomers([]); setProducts([]); setServices([]);
           return;
         }
       }
-      const [customerResult, productResult, serviceResult, teamResult, salesResult, receivablesResult] = await Promise.all([
+      const [customerResult, productResult, serviceResult, teamResult] = await Promise.all([
         supabase.from("customers").select("id,name,phone,email,customer_type,tax_id,trade_name,state_registration,municipal_registration,icms_registration_status,postal_code,street,number,complement,neighborhood,city,state,ibge_code,is_active,created_at").order("created_at", { ascending: false }),
         supabase.from("products").select("*").order("name"),
         supabase.from("services").select("id,name,price").order("name"),
         supabase.from("profiles").select("id,full_name,role,created_at").order("created_at"),
-        supabase.from("sales").select("id,sale_number,sale_type,customer_name,total_amount,payment_status,nfce_status,created_at").order("created_at", { ascending: false }).limit(30),
-        supabase.from("accounts_receivable").select("id,sale_number,customer_name,installment_number,amount,due_date").eq("status", "pending").order("due_date").limit(100),
       ]);
-      const issue = customerResult.error ?? productResult.error ?? serviceResult.error ?? teamResult.error ?? salesResult.error ?? receivablesResult.error;
+      const issue = customerResult.error ?? productResult.error ?? serviceResult.error ?? teamResult.error;
       if (issue) throw new Error(issue.message);
-      const originalReceivables = receivablesResult.data ?? [];
-      let updatedReceivables: Receivable[];
-      if (import.meta.env.VITE_FINANCE_DRAFT === "true" && originalReceivables.length) {
-        const balances = await supabase.rpc("finance_receivable_balances", { p_receivable_ids: originalReceivables.map((item) => item.id) });
-        if (balances.error) throw new Error(balances.error.message);
-        updatedReceivables = mergeReceivableBalances(originalReceivables, balances.data);
-      } else {
-        updatedReceivables = originalReceivables.map((item) => ({ ...item, financial_amount: Number(item.amount), settled_amount: 0 }));
-      }
       setCustomers(customerResult.data ?? []);
       setProducts((productResult.data ?? []).map((p) => ({ ...p, stock: p.stock - (p.return_reserved ?? 0) })));
       setServices(serviceResult.data ?? []);
       setTeam(teamResult.data ?? []);
-      setSales(salesResult.data ?? []);
-      setReceivables(updatedReceivables);
-      setReceivablesAvailable(true);
     } catch (issue) {
-      setReceivablesAvailable(false);
       const message = issue instanceof Error ? issue.message : "erro de conexão";
       setError(`Falha ao carregar os dados: ${message}. Confira se a migração do Supabase foi aplicada.`);
       if (throwOnFailure) throw new Error(message);
@@ -697,24 +669,13 @@ function ManagementApp() {
     }
   }
 
-  async function handleReceiveInstallment(receivableId: string) {
-    if (!supabase) return;
-    setSaleError("");
-    const { error: receiveError } = await supabase.rpc("mark_receivable_paid", {
-      p_receivable_id: receivableId,
-    });
-    if (receiveError) {
-      setSaleError(`Não foi possível registrar o recebimento: ${receiveError.message}`);
-      return;
-    }
-    await loadData();
-  }
 
   const checkoutHandlerRef = useRef(handleCheckout);
   checkoutHandlerRef.current = handleCheckout;
 
   useEffect(() => {
-    if (page !== "PDV") return;
+    if (page !== "PDV") {setShowSales(false);return;}
+    if (showSales) return;
     const focusFrame = window.requestAnimationFrame(() => productSearchRef.current?.focus());
     const handleTerminalShortcut = (event: KeyboardEvent) => {
       if (documentDialog.current?.open || event.repeat) return;
@@ -731,7 +692,7 @@ function ManagementApp() {
       window.cancelAnimationFrame(focusFrame);
       window.removeEventListener("keydown", handleTerminalShortcut);
     };
-  }, [page]);
+  }, [page, showSales]);
 
   function openModal(type: "customer" | "product" | "service") {
     if (type === "product") { setProductImage(null); setEditingProduct(null); }
@@ -1163,7 +1124,8 @@ function ManagementApp() {
       {saleNotice && <div className="alert success sales-notice" role="status">{saleNotice}</div>}
       <div className="sales-workspace">
         <section className="panel checkout-panel">
-          <div className="panel-heading"><div><h2>Nova venda PDV</h2><p>Os produtos são cobrados pelo preço cadastrado e o estoque é atualizado ao concluir.</p></div><div className="terminal-hotkeys"><span><kbd>F2</kbd> Buscar</span><span><kbd>F9</kbd> Finalizar</span></div></div>
+          <div className="panel-heading pdv-heading"><div><h2>Nova venda PDV</h2><p>Os produtos são cobrados pelo preço cadastrado e o estoque é atualizado ao concluir.</p></div><button type="button" className="button secondary" disabled={saleSaving} onClick={()=>{setSaleNotice("");setSaleError("");setShowSales(true);}}>Histórico de vendas</button></div>
+          <div className="terminal-hotkeys pdv-keys"><span><kbd>F2</kbd> Buscar</span><span><kbd>F9</kbd> Finalizar</span></div>
           <div className="terminal-scanner">
             <label htmlFor="terminal-product-search">Escaneie o código de barras ou busque um produto</label>
             <div className="terminal-search-box">
@@ -1291,37 +1253,6 @@ function ManagementApp() {
         </section>
       </div>
 
-      <div className="pdv-history">
-        <section className="panel data-panel">
-          <div className="panel-heading"><div><h2>Vendas recentes</h2><p>A reimpressão gera um comprovante sem valor fiscal.</p></div></div>
-          {sales.length === 0
-            ? <EmptyState title="Nenhuma venda registrada" detail="As vendas concluídas aparecerão aqui." />
-            : <div className="table-wrap"><table><thead><tr><th>VENDA</th><th>CLIENTE</th><th>TOTAL</th><th>PAGAMENTO</th><th>DOCUMENTO</th><th>DATA</th><th>COMPROVANTE</th></tr></thead><tbody>
-              {sales.map((sale) => <tr key={sale.id}>
-                <td><strong>#{sale.sale_number}</strong></td><td>{sale.customer_name || "Consumidor"}</td><td>{formatCurrency(sale.total_amount)}</td>
-                <td><span className="badge neutral">{paymentStatusName(sale.payment_status)}</span></td>
-                <td>{sale.sale_type === "nfce" ? <span className="badge warning">NFC-e · {nfceStatusName(sale.nfce_status)}</span> : "Cupom avulso"}</td>
-                <td>{new Intl.DateTimeFormat("pt-BR").format(new Date(sale.created_at))}</td>
-                <td><button type="button" className="text-button" onClick={() => void printSale(sale)}>Imprimir 80 mm</button></td>
-              </tr>)}
-            </tbody></table></div>}
-        </section>
-        <section className="panel data-panel">
-          <div className="panel-heading"><div><h2>Contas a receber <span className="heading-count">{receivables.length}</span></h2><p>Parcelas pendentes de boleto e venda fiada.</p></div></div>
-          {receivablesAvailable === null ? <p className="field-hint">Carregando parcelas…</p> : !receivablesAvailable ? <p className="field-hint">Não foi possível carregar os saldos das parcelas.</p> : receivables.length === 0
-            ? <EmptyState title="Sem parcelas pendentes" detail="Vendas a prazo aparecerão aqui para acompanhamento e baixa manual do recebimento." />
-            : <div className="table-wrap"><table><thead><tr><th>CLIENTE</th><th>VENDA</th><th>PARCELA</th><th>VALOR</th><th>VENCIMENTO</th><th></th></tr></thead><tbody>
-              {receivables.map((receivable) => <tr key={receivable.id}>
-                <td>{receivable.customer_name}</td><td>#{receivable.sale_number}</td><td>{receivable.installment_number}</td>
-                <td>{formatCurrency(receivable.financial_amount)}{receivable.settled_amount > 0 && <span className="field-hint"> · Saldo: {formatCurrency((Math.round(receivable.financial_amount * 100) - Math.round(receivable.settled_amount * 100)) / 100)}</span>}</td><td>{new Intl.DateTimeFormat("pt-BR").format(new Date(`${receivable.due_date}T00:00:00`))}</td>
-                <td>{receivable.settled_amount >= receivable.financial_amount ? "Recebida; atualize a lista"
-                  : receivable.settled_amount > 0 || Math.round(receivable.financial_amount * 100) !== Math.round(Number(receivable.amount) * 100)
-                    ? "Solicite a baixa no financeiro"
-                    : <button type="button" className="text-button" onClick={() => void handleReceiveInstallment(receivable.id)}>Confirmar recebimento</button>}</td>
-              </tr>)}
-            </tbody></table></div>}
-        </section>
-      </div>
     </>
   );
 
@@ -1367,7 +1298,10 @@ function ManagementApp() {
           {error && <div className="alert error page-alert"><span>{error}</span><button onClick={() => void loadData()}>Tentar novamente</button></div>}
           {loading && <div className="loading-inline">Atualizando informações…</div>}
 
-          {page === "PDV" && salesCheckout()}
+          {page === "PDV" && (showSales
+            ? <SaleHistory client={supabase} role={financeRole} printError={saleError} close={()=>{setSaleError("");setShowSales(false);}}
+                refresh={()=>loadData(true)} printSale={printSale} paymentLabel={paymentStatusName} fiscalLabel={nfceStatusName} />
+            : salesCheckout())}
           {page === "NF-e" && <NfeDrafts supabase={supabase} customers={customers} products={products} />}
           {page === "Fornecedores" && <>
             <Suppliers supabase={supabase} />

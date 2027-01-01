@@ -50,7 +50,7 @@ export function ledgerRows(data:FinanceData, direction:FinanceDirection, today:s
 
 export type LedgerRow = ReturnType<typeof ledgerRows>[number];
 export function matchesStatus(row:LedgerRow,status:LedgerStatus) {
-  if(status==="all") return true;
+  if(status==="all") return !(row.state==="cancelled" && ["sale_payment","sale_receivable"].includes(row.entry.source_type));
   if(status==="open") return row.balance>0;
   if(status==="partial") return row.partial;
   return row.state===status;

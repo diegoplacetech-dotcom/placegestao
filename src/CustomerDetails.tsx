@@ -25,6 +25,7 @@ export type Customer = CustomerReference & {
 type HistorySale = {
   id: string;
   sale_number: number;
+  cancelled_at: string|null;
   sale_type: "pdv" | "nfce";
   total_amount: number;
   payment_status: "paid" | "partial" | "pending";
@@ -72,7 +73,7 @@ export function CustomerDetails({ supabase, customer, canReadOrders, paymentStat
     setOrdersError("");
     setNfeError("");
     void fetchAll<HistorySale>((start, end) => supabase.from("sales")
-      .select("id,sale_number,sale_type,total_amount,payment_status,nfce_status,created_at")
+      .select("id,sale_number,sale_type,cancelled_at,total_amount,payment_status,nfce_status,created_at")
       .eq("customer_id", customer.id).order("created_at", { ascending: false }).order("id").range(start, end))
       .then((rows) => { if (active) setSales(rows); }, (error: unknown) => {
         if (active) setSalesError(error instanceof Error ? error.message : "Erro desconhecido.");
@@ -130,7 +131,7 @@ export function CustomerDetails({ supabase, customer, canReadOrders, paymentStat
           : !sales ? <p>Carregando vendas…</p>
           : sales.length === 0 ? <p>Nenhuma venda identificada para este cliente.</p>
           : <div className="table-wrap"><table><thead><tr><th>VENDA</th><th>DATA</th><th>VALOR</th><th>PAGAMENTO</th><th>SITUAÇÃO FISCAL</th></tr></thead><tbody>
-            {sales.map((sale) => <tr key={sale.id}><td><strong>{sale.sale_type === "pdv" ? "PDV" : "NFC-e"} #{sale.sale_number}</strong></td><td>{date(sale.created_at)}</td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(sale.total_amount)}</td><td>{paymentStatusName(sale.payment_status)}</td><td>{sale.sale_type === "nfce" ? nfceStatusName(sale.nfce_status) : "—"}</td></tr>)}
+            {sales.map((sale) => <tr key={sale.id}><td><strong>{sale.sale_type === "pdv" ? "PDV" : "NFC-e"} #{sale.sale_number}</strong></td><td>{date(sale.created_at)}</td><td>{new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(sale.total_amount)}</td><td>{sale.cancelled_at?<span className="history-void">Cancelada</span>:paymentStatusName(sale.payment_status)}</td><td>{!sale.cancelled_at && sale.sale_type === "nfce" ? nfceStatusName(sale.nfce_status) : "—"}</td></tr>)}
           </tbody></table></div>}
       </section>
       <section className="form-section">
