@@ -84,7 +84,6 @@ export function FinanceEntryForm({ direction, data, entry, canAdjust, busy, run,
     {validation && <div className="alert error" role="alert">{validation}</div>}
     <fieldset className="purchase-fields" disabled={busy}>
       <div className="customer-grid">
-        <label>Tipo<input readOnly value={direction==="payable"?"Conta a pagar":"Conta a receber"} /></label>
         {!entry && <label>Forma de lançamento<select value={mode} onChange={(event) => { setMode(event.target.value as typeof mode); setReviewed(false); }}>
           <option value="single">Único</option><option value="installments">Parcelado</option><option value="recurring">Recorrente</option>
           {direction === "payable" && <option value="purchase">Compra registrada</option>}
