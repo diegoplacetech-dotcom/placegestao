@@ -1,0 +1,5 @@
+.bank-profile .purchase-fields { display:grid; gap:18px; min-width:0; }
+.bank-profile .form-section > span { font-size:12px; color:var(--muted); }
+.bank-info { margin:12px 0 0; padding:12px; background:#fff6df; color:#553809; border-radius:8px; font-size:13px; line-height:1.5; }
+.bank-profile .customer-grid > label { min-width:0; }
+.bank-profile select { max-width:100%; }

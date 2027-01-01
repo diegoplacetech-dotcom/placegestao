@@ -1,9 +1,9 @@
 import { FormEvent, useState } from "react";
 import { FinanceData, FinanceDirection, FinanceNamed, FinanceRpc } from "./finance-ui";
 
-type Kind = "category" | "bank_account" | "cost_center";
+type Kind = "category" | "cost_center";
 
-const titles = {category:"Plano de contas",bank_account:"Contas bancárias",cost_center:"Centros de custo"};
+const titles = {category:"Plano de contas",cost_center:"Centros de custo"};
 const codes = /^(\d+(?:\.\d+)*) — (.+)$/;
 export function FinanceDictionaries({ kind, data, busy, run }: {kind:Kind; data: FinanceData; busy: boolean; run: FinanceRpc }) {
   const [code,setCode]=useState("");
@@ -13,7 +13,7 @@ export function FinanceDictionaries({ kind, data, busy, run }: {kind:Kind; data:
   const [direction, setDirection] = useState<FinanceDirection>("payable");
   const [active, setActive] = useState(true);
   const [editing, setEditing] = useState(false);
-  const rows = [...(kind === "category" ? data.categories : kind === "bank_account" ? data.accounts : data.centers)].sort((a,b)=>a.name.localeCompare(b.name,"pt-BR",{numeric:true}));
+  const rows = [...(kind === "category" ? data.categories : data.centers)].sort((a,b)=>a.name.localeCompare(b.name,"pt-BR",{numeric:true}));
 
   function reset() { setIssue(""); setCode(""); setId(crypto.randomUUID()); setName(""); setActive(true); setEditing(false); }
   function select(item: FinanceNamed, itemDirection?: FinanceDirection) {

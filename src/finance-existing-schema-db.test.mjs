@@ -78,11 +78,33 @@ test("finance drafts preserve real sales and work-order migrations and their per
     await db.exec(candidate);
     await db.exec(await readFile(new URL("../supabase/purchase_manual_finance.sql", import.meta.url), "utf8"));
     await db.exec(await readFile(new URL("../supabase/purchase_supplier_credit.sql", import.meta.url), "utf8"));
+    const legacyBank = crypto.randomUUID();
+    await db.query("insert into public.finance_bank_accounts(id,name) values($1,'Conta antiga')",[legacyBank]);
+    await db.exec(await readFile(new URL("../supabase/finance_bank_profiles.sql", import.meta.url), "utf8"));
 
     assert.equal((await db.query("select count(*)::int as total from public.finance_entries")).rows[0].total, 2);
     const saleEntry = (await db.query("select id from public.finance_entries where source_type='sale_receivable'")).rows[0].id;
     const orderEntry = (await db.query("select id from public.finance_entries where source_type='work_order_payment'")).rows[0].id;
     await db.exec("set role authenticated");
+    const bankId = "aaaa1111-1111-4111-8111-111111111111";
+    const profile = { name:"Sicoob PJ", is_active:true, bank_name:"Sicoob", bank_code:"756", agency:"0001",
+      account_number:"001234", account_digit:"0", account_type:"checking", holder_name:"Empresa",
+      holder_document:"11222333000181", billing_contract:"09876", api_environment:"sandbox" };
+    const saveBank = (revision, changes={}, id=bankId) => db.query(
+      "select public.finance_save_bank_profile($1,$2,$3::jsonb)",[id,revision,JSON.stringify({...profile,...changes})]);
+    await saveBank(0,{name:"Conta antiga",account_number:"000987"},legacyBank);
+    assert.equal((await db.query("select revision from public.finance_bank_accounts where id=$1",[legacyBank])).rows[0].revision,1);
+    await saveBank(-1);
+    const account = (await db.query("select * from public.finance_bank_accounts where id=$1",[bankId])).rows[0];
+    assert.equal(account.account_number,"001234");
+    await assert.rejects(saveBank(-1,{name:"Outra"},crypto.randomUUID()),/existe uma conta/);
+    await assert.rejects(saveBank(account.revision,{holder_document:"11111111111"}),/Confira/);
+    await assert.rejects(saveBank(account.revision,{token:"test"}),/permitido/);
+    await saveBank(account.revision,{is_active:false});
+    await assert.rejects(saveBank(account.revision),/alterada/);
+    await db.query("select set_config('test.user_id',$1,false)",[staff]);
+    await assert.rejects(saveBank(-1),/Sem acesso/);
+    await db.query("select set_config('test.user_id',$1,false)",[admin]);
     const orderSettlement = (await db.query("select public.finance_settle($1::uuid,$2::uuid,40,current_date,'pix',null) as id",
       ["77777777-7777-4777-8777-777777777777", orderEntry])).rows[0].id;
     await db.query("select public.finance_settle($1::uuid,$2::uuid,25,current_date,'pix',null)",
