@@ -86,6 +86,22 @@ test("finance drafts preserve real sales and work-order migrations and their per
     const saleEntry = (await db.query("select id from public.finance_entries where source_type='sale_receivable'")).rows[0].id;
     const orderEntry = (await db.query("select id from public.finance_entries where source_type='work_order_payment'")).rows[0].id;
     await db.exec("set role authenticated");
+    await db.exec("begin");
+    for (const kind of ["pdv","nfce"]) {
+      const getStock = async () => Number((await db.query("select stock from public.products where id=$1",[product])).rows[0].stock);
+      const beforeSale = await getStock();
+      const request = crypto.randomUUID();
+      const checkout = async () => (await db.query("select public.create_sale($1,$2,null,$3::jsonb,$4::jsonb) as sale", [
+        request, kind, JSON.stringify([{product_id:product,quantity:2}]),
+        JSON.stringify([{method:"cash",amount:200,installments:1}])
+      ])).rows[0].sale;
+      const sale = await checkout();
+      assert.equal(sale.nfce_status,kind === "pdv" ? "not_requested" : "awaiting_provider");
+      assert.equal(await getStock(),beforeSale-2);
+      assert.equal((await checkout()).sale_id,sale.sale_id);
+      assert.equal(await getStock(),beforeSale-2);
+    }
+    await db.exec("rollback");
     const bankId = "aaaa1111-1111-4111-8111-111111111111";
     const profile = { name:"Sicoob PJ", is_active:true, bank_name:"Sicoob", bank_code:"756", agency:"0001",
       account_number:"001234", account_digit:"0", account_type:"checking", holder_name:"Empresa",

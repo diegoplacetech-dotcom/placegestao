@@ -1,0 +1,17 @@
+.checkout-document {
+  width: min(440px, calc(100% - 32px));
+  margin: auto;
+  padding: 24px;
+  border: 0;
+  border-radius: 16px;
+  background: white;
+  color: #212121;
+  box-shadow: 0 24px 64px #0003;
+}
+.checkout-document::backdrop { background: rgb(0 0 0 / 56%); }
+.checkout-document[open], .pdv-history { display: grid; gap: 14px; }
+.checkout-document h2 { margin: 0; font-size: 20px; }
+.checkout-document p { margin: 0; line-height: 1.5; font-size: 14px; }
+.checkout-document .document-note { color: #683e05; background: #fff3da; padding: 12px; border-radius: 8px; }
+.checkout-document .button { white-space: normal; height: auto; min-height: 44px; padding: 10px; }
+.checkout-document .text-button { justify-self: center; }

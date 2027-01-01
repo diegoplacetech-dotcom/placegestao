@@ -1,3 +1,4 @@
+import "./checkout-document.css";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PurchaseProduct } from "./purchase";
 import { ProductPurchaseHistory } from "./ProductPurchaseHistory";
@@ -38,7 +39,7 @@ declare global {
   }
 }
 
-type Page = "Visão geral" | "Clientes" | "Fornecedores" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Compras" | "Financeiro" | "Equipe" | "PDV" | "NFC-e" | "NF-e" | "Configurações";
+type Page = "Visão geral" | "Clientes" | "Fornecedores" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Compras" | "Financeiro" | "Equipe" | "PDV" | "NF-e" | "Configurações";
 type PaymentMethod = "cash" | "pix" | "debit_card" | "credit_card" | "boleto" | "store_credit";
 type CustomerDraftField = Exclude<keyof CustomerDraft, "customer_type">;
 type CustomerDraft = {
@@ -132,7 +133,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Estoque", "Serviços", "Compras", "Financeiro", "PDV", "NFC-e", "NF-e", "Equipe", "Configurações"];
+const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Estoque", "Serviços", "Compras", "Financeiro", "PDV", "NF-e", "Equipe", "Configurações"];
 const paymentMethods: Array<{ value: PaymentMethod; label: string }> = [
   { value: "cash", label: "Dinheiro" },
   { value: "pix", label: "Pix" },
@@ -254,6 +255,8 @@ function ManagementApp() {
     { method: "cash", amount: "", installments: "1", first_due_date: "" },
   ]);
   const [saleSaving, setSaleSaving] = useState(false);
+  const documentDialog = useRef<HTMLDialogElement>(null);
+  const checkoutBusy = useRef(false);
   const [saleError, setSaleError] = useState("");
   const [saleNotice, setSaleNotice] = useState("");
   const [checkoutRequestId, setCheckoutRequestId] = useState<string | null>(null);
@@ -593,8 +596,9 @@ function ManagementApp() {
     setSaleError("");
   }
 
-  async function handleCheckout(saleType: "pdv" | "nfce") {
-    if (!supabase || saleSaving) return;
+  async function handleCheckout(saleType?: Sale["sale_type"]) {
+    if (!supabase || saleSaving || checkoutBusy.current || modal) return;
+    if (saleType) documentDialog.current?.close();
     setSaleError("");
     setSaleNotice("");
     if (cart.length === 0) {
@@ -629,6 +633,11 @@ function ManagementApp() {
       return;
     }
 
+    if (!saleType) {
+      if (!documentDialog.current?.open) documentDialog.current?.showModal();
+      return;
+    }
+    checkoutBusy.current = true;
     const requestId = checkoutRequestId ?? window.crypto.randomUUID();
     setCheckoutRequestId(requestId);
     setSaleSaving(true);
@@ -655,19 +664,35 @@ function ManagementApp() {
       }
 
       const result = isRecord(data) ? data : {};
-      const saleNumber = typeof result.sale_number === "number" ? result.sale_number : "—";
-      setSaleNotice(saleType === "nfce"
-        ? `Venda NFC-e #${saleNumber} registrada e estoque atualizado. Atenção: a NFC-e ainda não foi transmitida nem autorizada; falta integrar o provedor fiscal.`
-        : `Venda PDV #${saleNumber} registrada e estoque atualizado.`);
+      const saleId = result.sale_id;
+      setSaleNotice("Venda registrada e estoque atualizado.");
       setCart([]);
       setQuantityDrafts({});
       setSaleCustomerId("");
       setPayments([{ method: "cash", amount: "", installments: "1", first_due_date: "" }]);
       setCheckoutRequestId(null);
       await loadData();
+      try {
+        if (typeof saleId !== "string") throw new Error();
+        const saved = await supabase.from("sales")
+          .select("id,sale_number,sale_type,customer_name,total_amount,payment_status,nfce_status,created_at")
+          .eq("id", saleId).single();
+        if (!saved.data || saved.error) throw new Error();
+        const sale: Sale = saved.data;
+        const message = `Venda #${sale.sale_number} registrada e estoque atualizado.`;
+        if (sale.sale_type === "pdv") {
+          setSaleNotice(message + " Cupom avulso sem valor fiscal.");
+          await printSale(sale);
+        } else {
+          setSaleNotice(message + " NFC-e pendente de integração. Nenhuma nota foi emitida.");
+        }
+      } catch {
+        setSaleError("Venda registrada. Confira o documento no histórico do PDV. Não refaça a venda.");
+      }
     } catch (issue) {
       setSaleError(`Não foi possível concluir a venda: ${issue instanceof Error ? issue.message : "falha inesperada"}. Tente novamente; a solicitação usa um identificador seguro contra duplicidade.`);
     } finally {
+      checkoutBusy.current = false;
       setSaleSaving(false);
     }
   }
@@ -689,15 +714,16 @@ function ManagementApp() {
   checkoutHandlerRef.current = handleCheckout;
 
   useEffect(() => {
-    if (page !== "PDV" && page !== "NFC-e") return;
+    if (page !== "PDV") return;
     const focusFrame = window.requestAnimationFrame(() => productSearchRef.current?.focus());
     const handleTerminalShortcut = (event: KeyboardEvent) => {
+      if (documentDialog.current?.open || event.repeat) return;
       if (event.key === "F2") {
         event.preventDefault();
         productSearchRef.current?.focus();
       } else if (event.key === "F9") {
         event.preventDefault();
-        void checkoutHandlerRef.current(page === "NFC-e" ? "nfce" : "pdv");
+        void checkoutHandlerRef.current();
       }
     };
     window.addEventListener("keydown", handleTerminalShortcut);
@@ -1001,7 +1027,7 @@ function ManagementApp() {
           }
         }
       }
-      if (modal === "customer" && !editingCustomer && !customerInactive && (page === "PDV" || page === "NFC-e") && typeof result.data === "object" && result.data !== null && "id" in result.data && typeof result.data.id === "string") {
+      if (modal === "customer" && !editingCustomer && !customerInactive && page === "PDV" && typeof result.data === "object" && result.data !== null && "id" in result.data && typeof result.data.id === "string") {
         setSaleCustomerId(result.data.id);
       }
       if (modal === "customer" && editingCustomer?.id === saleCustomerId && customerInactive) setSaleCustomerId("");
@@ -1081,7 +1107,7 @@ function ManagementApp() {
   const financeRole = team.find((member) => member.id === session.user.id)?.role ?? "staff";
   const canEditProduct = ["admin", "manager"].includes(financeRole);
   const financeEnabled = import.meta.env.VITE_FINANCE_DRAFT === "true" && ["admin", "manager", "finance"].includes(financeRole);
-  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Fornecedores: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Compras: "cart", Financeiro: "receipt", Equipe: "team", PDV: "cart", "NFC-e": "receipt", "NF-e": "receipt", Configurações: "settings" };
+  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Fornecedores: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Compras: "cart", Financeiro: "receipt", Equipe: "team", PDV: "cart", "NF-e": "receipt", Configurações: "settings" };
   const pageDescription: Record<Page, string> = {
     "Visão geral": financeRole === "technician" ? "Acompanhe suas ordens e os serviços que aguardam um técnico." :
       financeRole === "finance" ? "Confira saldos e vencimentos." : "Acompanhe os números e a rotina da sua loja.",
@@ -1093,8 +1119,7 @@ function ManagementApp() {
     Compras: "Revise notas de compra e registre entradas no estoque.",
     Financeiro: "Acompanhe contas, baixas e compromissos financeiros.",
     Equipe: "Veja quem faz parte da sua operação.",
-    PDV: "Registre vendas comuns e acompanhe os recebimentos.",
-    "NFC-e": "Registre uma venda fiscal e acompanhe o estado da integração.",
+    PDV: "Registre vendas, escolha o documento e acompanhe os recebimentos.",
     "NF-e": "Prepare rascunhos de vendas e devoluções, sem emissão fiscal.",
     Configurações: "Centralize as futuras configurações dos módulos da loja.",
   };
@@ -1107,7 +1132,7 @@ function ManagementApp() {
         .eq("sale_id", sale.id).order("created_at").order("id");
       if (error || !data?.length) throw new Error("Não foi possível consultar os itens da venda.");
       await printReceipt(supabase, <>
-        <section className="center"><h1>Comprovante de venda</h1><h2>Nº {sale.sale_number}</h2>
+        <section className="center"><h1>{sale.sale_type === "pdv" ? "Cupom avulso" : "Comprovante de venda"}</h1><h2>Nº {sale.sale_number}</h2>
           <strong>SEM VALOR FISCAL</strong>
           {sale.sale_type === "nfce" && <p>NFC-e • {nfceStatusName(sale.nfce_status)}</p>}
         </section>
@@ -1123,16 +1148,22 @@ function ManagementApp() {
     }
   }
 
-  const salesCheckout = (saleType: "pdv" | "nfce") => (
+  const salesCheckout = () => (
     <>
-      {saleType === "nfce" && <div className="alert error sales-fiscal-warning">
-        A integração com o provedor fiscal ainda não está configurada. O registro abaixo baixa o estoque e cria uma venda marcada como <strong>aguardando integração</strong>; não transmite nem autoriza NFC-e na SEFAZ.
-      </div>}
+      <dialog className="checkout-document" ref={documentDialog} aria-labelledby="document-title" aria-describedby="document-note">
+        <h2 id="document-title">Deseja emitir NFC-e?</h2>
+        <p>Total da venda <strong>{formatCurrency(cartTotal)}</strong></p>
+        <p id="document-note" className="document-note">O provedor fiscal ainda não está configurado. Ao escolher Sim, a venda ficará pendente de emissão. Nenhuma NFC-e será transmitida à SEFAZ.</p>
+        <p>As duas opções concluem a venda e baixam o estoque.</p>
+        <button type="button" className="button primary wide" onClick={() => void handleCheckout("nfce")}>Sim, registrar NFC-e pendente</button>
+        <button type="button" className="button secondary wide" onClick={() => void handleCheckout("pdv")}>Não, imprimir cupom sem valor fiscal</button>
+        <button type="button" className="text-button" autoFocus onClick={() => documentDialog.current?.close()}>Voltar à venda</button>
+      </dialog>
       {saleError && <div className="alert error page-alert"><span>{saleError}</span></div>}
       {saleNotice && <div className="alert success sales-notice" role="status">{saleNotice}</div>}
       <div className="sales-workspace">
         <section className="panel checkout-panel">
-          <div className="panel-heading"><div><h2>{saleType === "pdv" ? "Nova venda PDV" : "Nova venda NFC-e"}</h2><p>Os produtos são cobrados pelo preço cadastrado e o estoque é atualizado ao concluir.</p></div><div className="terminal-hotkeys"><span><kbd>F2</kbd> Buscar</span><span><kbd>F9</kbd> Finalizar</span></div></div>
+          <div className="panel-heading"><div><h2>Nova venda PDV</h2><p>Os produtos são cobrados pelo preço cadastrado e o estoque é atualizado ao concluir.</p></div><div className="terminal-hotkeys"><span><kbd>F2</kbd> Buscar</span><span><kbd>F9</kbd> Finalizar</span></div></div>
           <div className="terminal-scanner">
             <label htmlFor="terminal-product-search">Escaneie o código de barras ou busque um produto</label>
             <div className="terminal-search-box">
@@ -1249,29 +1280,29 @@ function ManagementApp() {
             <div className={`payment-balance ${Math.abs(totalPaidOrScheduled - cartTotal) < 0.01 ? "balanced" : "unbalanced"}`}>
               <span>Distribuído</span><strong>{formatCurrency(totalPaidOrScheduled)}</strong><span>Restante</span><strong>{formatCurrency(Math.max(0, cartTotal - totalPaidOrScheduled))}</strong>
             </div>
-            <button type="button" className="button primary wide" disabled={saleSaving || cart.length === 0} onClick={() => void handleCheckout(saleType)}>
-              {saleSaving ? "Registrando venda…" : saleType === "pdv" ? "Concluir venda PDV · F9" : "Registrar venda NFC-e · F9"}
+            <button type="button" className="button primary wide" disabled={saleSaving || cart.length === 0} onClick={() => void handleCheckout()}>
+              {saleSaving ? "Registrando venda…" : "Finalizar venda · F9"}
             </button>
           </div>
         </section>
       </div>
 
-      <div className={saleType === "nfce" ? "sales-followup-grid" : undefined}>
+      <div className="pdv-history">
         <section className="panel data-panel">
-          <div className="panel-heading"><div><h2>Vendas {saleType === "nfce" ? "NFC-e" : "PDV"}</h2><p>Comprovantes de venda sem valor fiscal.</p></div></div>
-          {!sales.some((sale) => sale.sale_type === saleType)
+          <div className="panel-heading"><div><h2>Vendas recentes</h2><p>A reimpressão gera um comprovante sem valor fiscal.</p></div></div>
+          {sales.length === 0
             ? <EmptyState title="Nenhuma venda registrada" detail="As vendas concluídas aparecerão aqui." />
-            : <div className="table-wrap"><table><thead><tr><th>VENDA</th><th>CLIENTE</th><th>TOTAL</th><th>PAGAMENTO</th>{saleType === "nfce" && <th>STATUS NFC-e</th>}<th>DATA</th><th>COMPROVANTE</th></tr></thead><tbody>
-              {sales.filter((sale) => sale.sale_type === saleType).map((sale) => <tr key={sale.id}>
+            : <div className="table-wrap"><table><thead><tr><th>VENDA</th><th>CLIENTE</th><th>TOTAL</th><th>PAGAMENTO</th><th>DOCUMENTO</th><th>DATA</th><th>COMPROVANTE</th></tr></thead><tbody>
+              {sales.map((sale) => <tr key={sale.id}>
                 <td><strong>#{sale.sale_number}</strong></td><td>{sale.customer_name || "Consumidor"}</td><td>{formatCurrency(sale.total_amount)}</td>
                 <td><span className="badge neutral">{paymentStatusName(sale.payment_status)}</span></td>
-                {saleType === "nfce" && <td><span className="badge warning">{nfceStatusName(sale.nfce_status)}</span></td>}
+                <td>{sale.sale_type === "nfce" ? <span className="badge warning">NFC-e · {nfceStatusName(sale.nfce_status)}</span> : "Cupom avulso"}</td>
                 <td>{new Intl.DateTimeFormat("pt-BR").format(new Date(sale.created_at))}</td>
                 <td><button type="button" className="text-button" onClick={() => void printSale(sale)}>Imprimir 80 mm</button></td>
               </tr>)}
             </tbody></table></div>}
         </section>
-        {saleType === "nfce" && <section className="panel data-panel">
+        <section className="panel data-panel">
           <div className="panel-heading"><div><h2>Contas a receber <span className="heading-count">{receivables.length}</span></h2><p>Parcelas pendentes de boleto e venda fiada.</p></div></div>
           {receivablesAvailable === null ? <p className="field-hint">Carregando parcelas…</p> : !receivablesAvailable ? <p className="field-hint">Não foi possível carregar os saldos das parcelas.</p> : receivables.length === 0
             ? <EmptyState title="Sem parcelas pendentes" detail="Vendas a prazo aparecerão aqui para acompanhamento e baixa manual do recebimento." />
@@ -1285,7 +1316,7 @@ function ManagementApp() {
                     : <button type="button" className="text-button" onClick={() => void handleReceiveInstallment(receivable.id)}>Confirmar recebimento</button>}</td>
               </tr>)}
             </tbody></table></div>}
-        </section>}
+        </section>
       </div>
     </>
   );
@@ -1332,8 +1363,7 @@ function ManagementApp() {
           {error && <div className="alert error page-alert"><span>{error}</span><button onClick={() => void loadData()}>Tentar novamente</button></div>}
           {loading && <div className="loading-inline">Atualizando informações…</div>}
 
-          {page === "PDV" && salesCheckout("pdv")}
-          {page === "NFC-e" && salesCheckout("nfce")}
+          {page === "PDV" && salesCheckout()}
           {page === "NF-e" && <NfeDrafts supabase={supabase} customers={customers} products={products} />}
           {page === "Fornecedores" && <>
             <Suppliers supabase={supabase} />
@@ -1351,7 +1381,7 @@ function ManagementApp() {
               <div className="panel-heading"><div><h2>Outras configurações dos módulos</h2><p>As opções abaixo serão disponibilizadas futuramente; as regras atuais permanecem em vigor.</p></div></div>
               <div className="settings-list">
                 <article><h3>Clientes <span className="badge neutral">Futuramente</span></h3><p>Seleção de campos obrigatórios. Atualmente, nome, telefone e CPF/CNPJ continuam obrigatórios.</p></article>
-                <article><h3>Estoque <span className="badge neutral">Futuramente</span></h3><p>Opção de venda com estoque zerado ou negativo no PDV e na NFC-e. Atualmente, a venda continua limitada ao estoque disponível.</p></article>
+                <article><h3>Estoque <span className="badge neutral">Futuramente</span></h3><p>Opção de venda com estoque zerado ou negativo no PDV. Atualmente, a venda continua limitada ao estoque disponível.</p></article>
                 <article><h3>WhatsApp <span className="badge neutral">Futuramente</span></h3><p>Nas ordens de serviço, o envio continua manual: escolha uma mensagem na OS e confirme o envio no WhatsApp. Ainda não há conexão por QR Code nem envio automático.</p><p>Futuramente, uma única conexão poderá atender avisos de OS e financeiro, incluindo cobranças próximas do vencimento ou vencidas, confirmação de pagamento e envio de comprovantes. O financeiro ainda é experimental e esses avisos não estão disponíveis.</p></article>
                 <article><h3>Emissão fiscal e certificado digital <span className="badge neutral">Futuramente</span></h3><p>A integração para cálculo e emissão de NF-e, NFC-e e NFS-e, incluindo o armazenamento seguro do certificado, ainda não está disponível. Não envie certificados ou senhas pelo cadastro.</p></article>
                 <p>A edição das futuras configurações será restrita a administradores e gerentes.</p>
@@ -1479,7 +1509,7 @@ function ManagementApp() {
                   onChange={(value) => updateCustomerField("tax_id", value)}
                   onFound={(customer) => {
                     setModal(null);
-                    if (page === "PDV" || page === "NFC-e") setSaleCustomerId(customer.id);
+                    if (page === "PDV") setSaleCustomerId(customer.id);
                     else { setPage("Clientes"); setCustomerTab("all"); setCustomerSearchField("name"); setQuery(customer.name); }
                     void loadData();
                   }} />

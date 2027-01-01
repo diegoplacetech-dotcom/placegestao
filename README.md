@@ -89,8 +89,8 @@ A página **NF-e** salva rascunhos de venda e devolução de entrada ou saída, 
 
 ## PDV e NFC-e
 
-- **PDV** registra uma venda comum. **NFC-e** registra a venda no estoque e deixa seu status fiscal como `Aguardando integração` até conectar um provedor.
-- A tela NFC-e não transmite nem autoriza documentos na SEFAZ ainda. Para habilitar emissão real, falta integrar a API/provedor fiscal e configurar os dados do estabelecimento e do ambiente de homologação no servidor.
+- No **PDV**, Finalizar venda ou F9 abre a escolha do documento. Voltar preserva o carrinho. As duas opções de venda baixam o estoque.
+- **Não** abre a impressão de um cupom avulso de 80 mm sem valor fiscal. **Sim** registra uma solicitação pendente de NFC-e. Enquanto não houver integração fiscal, nenhuma NFC-e será transmitida ou autorizada pela SEFAZ.
 - O caixa aceita dinheiro, Pix, cartões, boleto a receber e fiado, inclusive pagamento dividido. Boleto e fiado exigem cliente e vencimento; o fiado pode ser parcelado mensalmente. O boleto fica registrado como recebível, sem geração bancária nesta etapa.
 - As parcelas podem ser marcadas como recebidas pelo caixa. O sistema não armazena certificado A1, CSC nem chaves de provedor no navegador.
 
