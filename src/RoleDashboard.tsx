@@ -27,7 +27,7 @@ export function RoleDashboard({
   supabase: SupabaseClient;
   role: string;
   userId: string;
-  navigate: (page: "Financeiro" | "Ordens de Serviço") => void;
+  navigate: (page: "Financeiro" | "Ordens de Serviço", direction?: "payable" | "receivable") => void;
 }) {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -90,14 +90,14 @@ export function RoleDashboard({
         <>
           {financial && (
             <div className="role-totals">
-              {["payable", "receivable"].map((direction) => {
+              {(["payable", "receivable"] as const).map((direction) => {
                 const values = accounts.filter((a) => a.direction === direction && a.amount > a.settled_amount);
                 const sum = (rows: Account[]) =>
                   financeMoney(
                     rows.reduce((n, a) => n + Math.round(a.amount * 100) - Math.round(a.settled_amount * 100), 0) / 100,
                   );
                 return (
-                  <button key={direction} onClick={() => navigate("Financeiro")}>
+                  <button key={direction} onClick={() => navigate("Financeiro", direction)}>
                     <span>
                       {direction === "payable" ? "A pagar" : "A receber"} · {values.length} em aberto
                     </span>

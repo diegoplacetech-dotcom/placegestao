@@ -213,6 +213,7 @@ function ManagementApp() {
   const [session, setSession] = useState<Session | null>(null);
   const [sessionReady, setSessionReady] = useState(!supabase);
   const [page, setPage] = useState<Page>("Visão geral");
+  const [financeDirection,setFinanceDirection]=useState<"payable"|"receivable">("payable");
   const overview = page === "Visão geral";
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -1342,7 +1343,7 @@ function ManagementApp() {
             registerProduct={(onCreated) => { purchaseProductCreated.current = onCreated; openModal("product"); }}
             financePreview={import.meta.env.VITE_FINANCE_DRAFT === "true"}
             canConfirmManual={["admin", "manager", "finance"].includes(financeRole)} />}
-          {page === "Financeiro" && financeEnabled && <Finance supabase={supabase} userId={session.user.id} role={financeRole} refreshAppData={() => loadData(true)} />}
+          {page === "Financeiro" && financeEnabled && <Finance initialDirection={financeDirection} supabase={supabase} userId={session.user.id} role={financeRole} refreshAppData={() => loadData(true)} />}
           {page === "Configurações" && <>
             <CompanySettings supabase={supabase} canEdit={canEditProduct} />
             <WorkOrderSettings supabase={supabase} canEdit={canEditProduct} />
@@ -1374,7 +1375,10 @@ function ManagementApp() {
               <div className="welcome-strip"><div><span className="welcome-icon">✦</span><span><strong>Bom trabalho, {session.user.email?.split("@")[0]}!</strong><small>Veja um resumo da sua operação hoje.</small></span></div><span className="welcome-date">{new Intl.DateTimeFormat("pt-BR", { weekday: "long", day: "numeric", month: "long" }).format(new Date())}</span></div>
               {!team.some((m) => m.id === session.user.id) ? <p>Consultando perfil…</p> : <>
               {(canEditProduct || ["technician","finance"].includes(financeRole)) &&
-                <RoleDashboard key={session.user.id + financeRole + dashboardRevision} supabase={supabase} role={financeRole} userId={session.user.id} navigate={setPage} />}
+                <RoleDashboard key={session.user.id + financeRole + dashboardRevision} supabase={supabase} role={financeRole} userId={session.user.id} navigate={(next,side)=>{
+                  if(side) setFinanceDirection(side);
+                  setPage(next);
+                }} />}
               {!["technician","finance"].includes(financeRole) && <>
               <div className="stats-grid">
                 <StatCard label="Clientes cadastrados" value={customers.length} icon="people" tone="blue" detail="Base de clientes" />

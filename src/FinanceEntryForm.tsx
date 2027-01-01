@@ -3,6 +3,7 @@ import { parseMoney } from "./finance";
 import { FinanceData, FinanceDirection, FinanceEntry, FinanceRpc, financeToday } from "./finance-ui";
 
 type Props = {
+  direction: FinanceDirection;
   data: FinanceData;
   entry: FinanceEntry | null;
   canAdjust: boolean;
@@ -11,8 +12,7 @@ type Props = {
   onClose: () => void;
 };
 
-export function FinanceEntryForm({ data, entry, canAdjust, busy, run, onClose }: Props) {
-  const [direction, setDirection] = useState<FinanceDirection>(entry?.direction ?? "payable");
+export function FinanceEntryForm({ direction, data, entry, canAdjust, busy, run, onClose }: Props) {
   const [description, setDescription] = useState(entry?.description ?? "");
   const [amount, setAmount] = useState(entry ? Number(entry.amount).toFixed(2) : "");
   const [competence, setCompetence] = useState(entry?.competence ?? financeToday());
@@ -84,9 +84,7 @@ export function FinanceEntryForm({ data, entry, canAdjust, busy, run, onClose }:
     {validation && <div className="alert error" role="alert">{validation}</div>}
     <fieldset className="purchase-fields" disabled={busy}>
       <div className="customer-grid">
-        <label>Tipo<select value={direction} disabled={Boolean(entry)} onChange={(event) => {
-          setDirection(event.target.value as FinanceDirection); setCategory(""); setCustomer(""); setSupplier(""); setMode("single");
-        }}><option value="payable">A pagar</option><option value="receivable">A receber</option></select></label>
+        <label>Tipo<input readOnly value={direction==="payable"?"Conta a pagar":"Conta a receber"} /></label>
         {!entry && <label>Forma de lançamento<select value={mode} onChange={(event) => { setMode(event.target.value as typeof mode); setReviewed(false); }}>
           <option value="single">Único</option><option value="installments">Parcelado</option><option value="recurring">Recorrente</option>
           {direction === "payable" && <option value="purchase">Compra registrada</option>}
@@ -102,7 +100,7 @@ export function FinanceEntryForm({ data, entry, canAdjust, busy, run, onClose }:
           {data.customers.filter((item) => item.is_active || item.id === customer).map((item) => <option key={item.id} value={item.id}>{item.name}{item.is_active ? "" : " (inativo)"}</option>)}</select></label>}
         {direction === "payable" && mode !== "purchase" && <label>Fornecedor<select value={supplier} disabled={linked} onChange={(event) => setSupplier(event.target.value)}><option value="">Sem fornecedor</option>
           {data.suppliers.filter((item) => item.is_active || item.id === supplier).map((item) => <option key={item.id} value={item.id}>{item.name}{item.is_active ? "" : " (inativo)"}</option>)}</select></label>}
-        <label>Categoria<select value={category} onChange={(event) => setCategory(event.target.value)}><option value="">Sem categoria</option>
+        <label>Plano de contas<select value={category} onChange={(event) => setCategory(event.target.value)}><option value="">Sem classificação</option>
           {data.categories.filter((item) => item.direction === direction && (item.is_active || item.id === category)).map((item) => <option key={item.id} value={item.id}>{item.name}{item.is_active ? "" : " (inativa)"}</option>)}</select></label>
         <label>Conta bancária<select value={account} onChange={(event) => setAccount(event.target.value)}><option value="">Sem conta</option>
           {data.accounts.filter((item) => item.is_active || item.id === account).map((item) => <option key={item.id} value={item.id}>{item.name}{item.is_active ? "" : " (inativa)"}</option>)}</select></label>

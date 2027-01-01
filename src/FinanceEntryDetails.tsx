@@ -1,3 +1,4 @@
+import { dueState } from "./finance-ledger";
 import { FormEvent, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { allocateCostCenters, parseMoney } from "./finance";
@@ -137,6 +138,10 @@ export function FinanceEntryDetails({ supabase, userId, data, entry, canAdjust, 
 
   return <section className="panel nfe-form sales-payment-form">
     <div className="form-section-heading"><h2>{entry.description}</h2><button className="button secondary" type="button" onClick={onClose}>Voltar</button></div>
+    <strong className={dueState(entry,financeToday())==="overdue"?"ledger-overdue":""}>
+      {dueState(entry,financeToday())==="overdue"?"Vencido em ":"Vencimento em "}{entry.due_date.split("-").reverse().join("/")}
+    </strong>
+    <span>Plano de contas · {data.categories.find(x=>x.id===entry.category_id)?.name || "Sem classificação"}</span>
     <p className="field-hint">Original: {financeMoney(Number(entry.original_amount))} · Atual: {financeMoney(total)} · Baixado: {financeMoney(settled)} · Saldo: {financeMoney(total - settled)}</p>
     {!cancelled && <button className="button secondary" type="button" disabled={busy} onClick={onEdit}>Editar ocorrência</button>}
     {!cancelled && settled < total && <form className="form-section" onSubmit={(event) => void settle(event)}>
@@ -175,7 +180,7 @@ export function FinanceEntryDetails({ supabase, userId, data, entry, canAdjust, 
         <p className="field-hint">Marque os campos adicionais que deseja alterar; selecione vazio para removê-los.</p>
         <div className="customer-grid">
           {([
-            ["category_id", "Categoria", data.categories.filter((item) => item.direction === entry.direction && item.is_active)],
+            ["category_id", "Plano de contas", data.categories.filter((item) => item.direction === entry.direction && item.is_active)],
             ["bank_account_id", "Conta bancária", data.accounts.filter((item) => item.is_active)],
             [entry.direction === "payable" ? "supplier_id" : "customer_id", entry.direction === "payable" ? "Fornecedor" : "Cliente",
               (entry.direction === "payable" ? data.suppliers : data.customers).filter((item) => item.is_active)],

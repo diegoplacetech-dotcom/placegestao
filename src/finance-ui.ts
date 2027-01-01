@@ -23,7 +23,7 @@ export type FinanceEntry = {
   occurrence_index: number | null;
   cancelled_at: string | null;
 };
-export type FinanceNamed = { id: string; name: string; is_active: boolean };
+export type FinanceNamed = { id: string; name: string; is_active: boolean; tax_id?:string; phone?:string; email?:string; trade_name?:string };
 export type FinanceCategory = FinanceNamed & { direction: FinanceDirection };
 export type FinanceSettlement = {
   id: string; entry_id: string; amount: number; settled_on: string; payment_method: string;
@@ -31,7 +31,7 @@ export type FinanceSettlement = {
 export type FinanceReversal = { settlement_id: string };
 export type FinanceAttachment = { id: string; entry_id: string; object_path: string; file_name: string };
 export type FinanceAllocation = { entry_id: string; cost_center_id: string; basis_points: number };
-export type FinanceReceipt = { id: string; supplier_name: string; invoice_number: string; invoice_series: string };
+export type FinanceReceipt = { id: string; supplier_id?:string; supplier_document?:string; supplier_name: string; invoice_number: string; invoice_series: string };
 export type FinanceSeries = {
   id: string; frequency: FinanceFrequency; series_type: "installments" | "recurring";
   start_date: string; end_date: string | null; occurrence_count: number | null; generated_count: number;

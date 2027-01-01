@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { FinanceLedger } from "./FinanceLedger";
+import { initialFilters } from "./finance-ledger";
+import type { FinanceDirection } from "./finance-ui";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAll } from "./customer-history";
 import { financeStatus } from "./finance";
@@ -7,7 +10,7 @@ import { FinanceEntryDetails } from "./FinanceEntryDetails";
 import { FinanceDictionaries } from "./FinanceDictionaries";
 import {
   FinanceAllocation, FinanceAttachment, FinanceCategory, FinanceData, FinanceEntry, FinanceNamed,
-  FinanceReceipt, FinanceReversal, FinanceSeries, FinanceSettlement, definiteFinanceFailure, financeMoney, financeToday, validFinanceResult,
+  FinanceReceipt, FinanceReversal, FinanceSeries, FinanceSettlement, definiteFinanceFailure, financeToday, validFinanceResult,
 } from "./finance-ui";
 
 type Pending = { name: string; args: Record<string, unknown>; fingerprint: string };
@@ -15,17 +18,13 @@ const emptyData: FinanceData = {
   entries: [], customers: [], suppliers: [], categories: [], accounts: [], centers: [],
   settlements: [], reversals: [], attachments: [], allocations: [], receipts: [], series: [],
 };
-const labels = {
-  pending: "Pendente", due_today: "Vence hoje", overdue: "Vencido", partial: "Parcialmente pago",
-  paid: "Pago/Recebido", cancelled: "Cancelado",
-};
-type Status = keyof typeof labels;
 const entryStatus = (entry: FinanceEntry, today: string) => financeStatus({
   amountCents: Math.round(Number(entry.amount) * 100), settledCents: Math.round(Number(entry.settled_amount) * 100),
   dueDate: entry.due_date, today, cancelled: Boolean(entry.cancelled_at),
 });
 
-export function Finance({ supabase, userId, role, refreshAppData }: {
+export function Finance({ initialDirection, supabase, userId, role, refreshAppData }: {
+  initialDirection: FinanceDirection;
   supabase: SupabaseClient; userId: string; role: string; refreshAppData: () => Promise<void>;
 }) {
   const [data, setData] = useState<FinanceData>(emptyData);
@@ -34,10 +33,9 @@ export function Finance({ supabase, userId, role, refreshAppData }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [tab, setTab] = useState<"entries" | "dictionaries">("entries");
-  const [direction, setDirection] = useState<"all" | "payable" | "receivable">("all");
-  const [status, setStatus] = useState<"all" | Status>("all");
-  const [query, setQuery] = useState("");
+  const [tab,setTab] = useState<"entries" | "category" | "cost_center" | "bank_account">("entries");
+  const [direction,setDirection] = useState<FinanceDirection>(initialDirection);
+  const [filters,setFilters] = useState(initialFilters);
   const [selectedId, setSelectedId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState("");
@@ -46,15 +44,19 @@ export function Finance({ supabase, userId, role, refreshAppData }: {
   const [pending, setPending] = useState(false);
   const storageKey = `placetech.finance.pending.${userId}`;
   const canAdjust = role === "admin" || role === "finance";
-  const today = financeToday();
+  const [today,setToday]=useState(financeToday);
+  useEffect(()=>{
+    const timer=window.setInterval(()=>setToday(financeToday()),30000);
+    return ()=>window.clearInterval(timer);
+  },[]);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const [entries, customers, suppliers, categories, accounts, centers, settlements, reversals, attachments, allocations, receipts, series] = await Promise.all([
         fetchAll<FinanceEntry>((start, end) => supabase.from("finance_entries").select("id,direction,description,amount,original_amount,settled_amount,competence,due_date,customer_id,supplier_id,category_id,bank_account_id,expense_kind,payment_method,notes,source_type,source_id,series_id,occurrence_index,cancelled_at").order("due_date").order("id").range(start, end)),
-        fetchAll<FinanceNamed>((start, end) => supabase.from("customers").select("id,name,is_active").order("id").range(start, end)),
-        fetchAll<FinanceNamed>((start, end) => supabase.from("suppliers").select("id,name,is_active").order("id").range(start, end)),
+        fetchAll<FinanceNamed>((start, end) => supabase.from("customers").select("id,name,is_active,trade_name,tax_id,phone,email").order("id").range(start, end)),
+        fetchAll<FinanceNamed>((start, end) => supabase.from("suppliers").select("id,name,is_active,trade_name,tax_id,phone,email").order("id").range(start, end)),
         fetchAll<FinanceCategory>((start, end) => supabase.from("finance_categories").select("id,name,is_active,direction").order("id").range(start, end)),
         fetchAll<FinanceNamed>((start, end) => supabase.from("finance_bank_accounts").select("id,name,is_active").order("id").range(start, end)),
         fetchAll<FinanceNamed>((start, end) => supabase.from("finance_cost_centers").select("id,name,is_active").order("id").range(start, end)),
@@ -62,7 +64,7 @@ export function Finance({ supabase, userId, role, refreshAppData }: {
         fetchAll<FinanceReversal>((start, end) => supabase.from("finance_reversals").select("settlement_id").order("id").range(start, end)),
         fetchAll<FinanceAttachment>((start, end) => supabase.from("finance_attachments").select("id,entry_id,object_path,file_name").order("id").range(start, end)),
         fetchAll<FinanceAllocation>((start, end) => supabase.from("finance_allocations").select("entry_id,cost_center_id,basis_points").order("entry_id").order("cost_center_id").range(start, end)),
-        fetchAll<FinanceReceipt>((start, end) => supabase.from("purchase_receipts").select("id,supplier_name,invoice_number,invoice_series").order("id").range(start, end)),
+        fetchAll<FinanceReceipt>((start, end) => supabase.from("purchase_receipts").select("id,supplier_id,supplier_document,supplier_name,invoice_number,invoice_series").order("id").range(start, end)),
         fetchAll<FinanceSeries>((start, end) => supabase.from("finance_series").select("id,frequency,series_type,start_date,end_date,occurrence_count,generated_count").order("id").range(start, end)),
       ]);
       let totalCents = 0;
@@ -157,25 +159,12 @@ export function Finance({ supabase, userId, role, refreshAppData }: {
     return execute({ name, fingerprint, args: requestId ? { ...args, p_request_id: crypto.randomUUID() } : args });
   }
 
-  const rows = useMemo(() => data.entries.filter((entry) => {
-    const text = `${entry.description} ${data.customers.find((item) => item.id === entry.customer_id)?.name ?? ""} ${data.suppliers.find((item) => item.id === entry.supplier_id)?.name ?? ""}`.toLocaleLowerCase("pt-BR");
-    return (direction === "all" || entry.direction === direction) && (status === "all" || entryStatus(entry, today) === status)
-      && text.includes(query.trim().toLocaleLowerCase("pt-BR"));
-  }), [data, direction, status, today, query]);
-  const sums = useMemo(() => {
-    const result = { payable: 0, receivable: 0, overdue: 0, settled: 0 };
-    for (const entry of data.entries) {
-      if (entry.cancelled_at) continue;
-      const remaining = Math.round(Number(entry.amount) * 100) - Math.round(Number(entry.settled_amount) * 100);
-      result[entry.direction] += remaining;
-      result.settled += Math.round(Number(entry.settled_amount) * 100);
-      if (entry.due_date < today && remaining > 0) result.overdue += remaining;
-    }
-    return result;
-  }, [data.entries, today]);
   const selected = data.entries.find((entry) => entry.id === selectedId);
   const editing = data.entries.find((entry) => entry.id === editingId) ?? null;
-  const maxOutstanding = Math.max(sums.payable, sums.receivable, 1);
+  function openTab(next: typeof tab, side=direction) {
+    if(side!==direction) setFilters(initialFilters);
+    setDirection(side); setTab(next); setSelectedId(""); setEditingId(""); setFormOpen(false);
+  }
 
   if (!["admin", "manager", "finance"].includes(role)) return <div className="alert error">Seu perfil não tem acesso ao financeiro.</div>;
   return <div className="finance">
@@ -195,35 +184,22 @@ export function Finance({ supabase, userId, role, refreshAppData }: {
         }}>Já conferi o histórico</button>
       </div>
     </div>}
-    <div className="purchase-actions finance-toolbar">
-      <button className={`button ${tab === "entries" ? "primary" : "secondary"}`} type="button" onClick={() => { setTab("entries"); setFormOpen(false); setSelectedId(""); }}>Lançamentos</button>
-      <button className={`button ${tab === "dictionaries" ? "primary" : "secondary"}`} type="button" onClick={() => { setTab("dictionaries"); setFormOpen(false); setSelectedId(""); }}>Cadastros</button>
-    </div>
+    <nav className="finance-toolbar" aria-label="Financeiro">
+      {(["payable","receivable"] as const).map(side=><button key={side} disabled={busy}
+        aria-pressed={tab==="entries" && direction===side} onClick={()=>openTab("entries",side)}>
+        {side==="payable"?"Contas a pagar":"Contas a receber"}
+      </button>)}
+      {([["cost_center","Centros de custo"],["category","Plano de contas"],["bank_account","Contas bancárias"]] as const)
+        .map(([key,label])=><button key={key} disabled={busy} aria-pressed={tab===key} onClick={()=>openTab(key)}>{label}</button>)}
+    </nav>
     {loading && <div className="loading-inline">Carregando financeiro…</div>}
     {!loading && !loaded && <button className="button secondary" type="button" onClick={() => void load()}>Tentar carregar novamente</button>}
-    {loaded && tab === "dictionaries" && <FinanceDictionaries data={data} busy={busy || pending} run={run} />}
-    {loaded && tab === "entries" && (formOpen ? <FinanceEntryForm key={editingId || "new"} data={data} entry={editing} canAdjust={canAdjust} busy={busy || pending} run={run} onClose={() => { setFormOpen(false); setEditingId(""); }} />
+    {loaded && tab !== "entries" && <FinanceDictionaries key={tab} kind={tab} data={data} busy={busy || pending} run={run} />}
+    {loaded && tab === "entries" && (formOpen ? <FinanceEntryForm direction={direction} key={editingId || "new"} data={data} entry={editing} canAdjust={canAdjust} busy={busy || pending} run={run} onClose={() => { setFormOpen(false); setEditingId(""); }} />
       : selected ? <FinanceEntryDetails key={selected.id} supabase={supabase} userId={userId} data={data} entry={selected} canAdjust={canAdjust} busy={busy || pending} run={run} setError={setError}
         onEdit={() => { setEditingId(selected.id); setFormOpen(true); }} onClose={() => setSelectedId("")} />
-        : <>
-          <div className="stats-grid finance-stats">
-            {[["A pagar", sums.payable], ["A receber", sums.receivable], ["Vencido", sums.overdue], ["Total baixado", sums.settled]].map(([label, amount]) =>
-              <div className="stat-card" key={label}><span className="stat-label">{label}</span><strong className="stat-value">{financeMoney(Number(amount) / 100)}</strong></div>)}
-          </div>
-          <section className="panel finance-chart"><div className="panel-heading"><div><h2>Saldos em aberto</h2><p>Selecione uma barra para filtrar a tabela.</p></div></div>
-            {(["payable", "receivable"] as const).map((kind) => <button key={kind} type="button" className="finance-bar-row" onClick={() => setDirection(direction === kind ? "all" : kind)} aria-pressed={direction === kind}>
-              <span>{kind === "payable" ? "A pagar" : "A receber"}</span><span className="finance-bar-track"><span style={{ width: `${sums[kind] / maxOutstanding * 100}%` }} /></span><strong>{financeMoney(sums[kind] / 100)}</strong>
-            </button>)}
-          </section>
-          <section className="panel data-panel"><div className="panel-heading"><div><h2>Contas a pagar e receber</h2><p>Busque lançamentos e acompanhe os saldos.</p></div><button className="button primary" type="button" disabled={busy || pending} onClick={() => { setEditingId(""); setFormOpen(true); }}>Novo lançamento</button></div>
-            <div className="finance-filters"><label>Buscar<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Descrição, cliente ou fornecedor" /></label>
-              <label>Tipo<select value={direction} onChange={(event) => setDirection(event.target.value as typeof direction)}><option value="all">Todos</option><option value="payable">A pagar</option><option value="receivable">A receber</option></select></label>
-              <label>Situação<select value={status} onChange={(event) => setStatus(event.target.value as typeof status)}><option value="all">Todas</option>{Object.entries(labels).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label>
-            </div>
-            {!rows.length ? <p className="nfe-empty">Nenhum lançamento encontrado.</p> : <div className="table-wrap"><table><thead><tr><th>DESCRIÇÃO</th><th>TIPO</th><th>VENCIMENTO</th><th>VALOR</th><th>SALDO</th><th>SITUAÇÃO</th><th /></tr></thead><tbody>
-              {rows.map((entry) => <tr key={entry.id}><td>{entry.description}</td><td>{entry.direction === "payable" ? "A pagar" : "A receber"}</td><td>{entry.due_date.split("-").reverse().join("/")}</td><td>{financeMoney(Number(entry.amount))}</td><td>{financeMoney(Number(entry.amount) - Number(entry.settled_amount))}</td><td>{entryStatus(entry, today) === "paid" ? entry.direction === "payable" ? "Pago" : "Recebido" : labels[entryStatus(entry, today)]}</td><td><button className="text-button" type="button" onClick={() => setSelectedId(entry.id)}>Detalhes</button></td></tr>)}
-            </tbody></table></div>}
-          </section>
-        </>)}
+        : <FinanceLedger data={data} today={today} direction={direction} filters={filters} setFilters={setFilters}
+            disabled={loading || busy || pending} open={setSelectedId} reload={()=>void load()}
+            create={()=>{setEditingId(""); setFormOpen(true);}} />)}
   </div>;
 }

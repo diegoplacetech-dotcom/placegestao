@@ -286,14 +286,6 @@ td strong{color:var(--text);font-size:11px;font-weight:600}
 .sales-total{display:flex;align-items:center;justify-content:space-between;padding:15px 20px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
 .sales-total strong{font:700 20px Manrope,sans-serif;color:var(--ink)}
 .sales-payment-form{display:grid;gap:14px;padding:16px 20px}
-.finance-toolbar{margin-bottom:18px}
-.finance-stats .stat-card{min-height:110px}
-.finance-chart{margin-bottom:18px;padding-bottom:12px}
-.finance-bar-row{display:grid;grid-template-columns:95px minmax(80px,1fr) 120px;gap:12px;align-items:center;width:100%;padding:10px 20px;border:0;background:#fff;color:var(--text);text-align:left;font-size:11px}
-.finance-bar-row:hover,.finance-bar-row[aria-pressed=true]{background:var(--tint)}
-.finance-bar-row strong{text-align:right}
-.finance-bar-track{height:12px;background:var(--line);border-radius:8px;overflow:hidden}
-.finance-bar-track span{height:100%;display:block;background:var(--orange);border-radius:8px}
 .finance-filters{display:flex;gap:12px;flex-wrap:wrap;padding:16px 20px}
 .finance-filters label{display:grid;gap:5px;color:var(--text);font-size:11px;font-weight:600;flex:1;min-width:140px}
 .finance-filters input,.finance-filters select,.finance textarea{min-width:0;border:1px solid var(--line);border-radius:6px;padding:10px;color:var(--text);background:#fff;font:inherit}
@@ -303,7 +295,7 @@ td strong{color:var(--text);font-size:11px;font-weight:600}
 .finance-history-row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:11px}
 .finance .form-section h3{margin:0;color:var(--ink);font:700 12px Manrope,sans-serif}
 .finance .form-section button{justify-self:start}
-@media(max-width:500px){.finance-bar-row{grid-template-columns:70px minmax(40px,1fr) 95px;gap:7px;padding:10px 12px}.finance-filters{padding:12px}}
+@media(max-width:500px){.finance-filters{padding:12px}}
 .sale-customer-control{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
 .sale-add-customer{height:39px;padding:0 12px;white-space:nowrap;font-size:10px}
 .payment-lines{display:grid;gap:10px}
