@@ -132,7 +132,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Ordens de Serviço", "Serviços", "Estoque", "Compras", "Financeiro", "PDV", "NFC-e", "NF-e", "Equipe", "Configurações"];
+const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Estoque", "Serviços", "Compras", "Financeiro", "PDV", "NFC-e", "NF-e", "Equipe", "Configurações"];
 const paymentMethods: Array<{ value: PaymentMethod; label: string }> = [
   { value: "cash", label: "Dinheiro" },
   { value: "pix", label: "Pix" },
@@ -1322,7 +1322,10 @@ function ManagementApp() {
         <section className="content">
           <div className="page-heading">
             <div><span className="eyebrow">PLACETECH GESTÃO</span><h1>{page}</h1><p>{pageDescription[page]}</p></div>
-            {(page === "Clientes" || page === "Serviços" || page === "Estoque") && <button className="button primary" onClick={() => openModal(page === "Clientes" ? "customer" : page === "Estoque" ? "product" : "service")}><Icon name="plus" />{page === "Clientes" ? "Novo cliente" : page === "Estoque" ? "Novo produto" : "Novo serviço"}</button>}
+            {page === "Serviços" && <button className="button secondary" onClick={() => { setPage("Ordens de Serviço"); setQuery(""); }}>
+              <Icon name="service" /> Ordens de Serviço
+            </button>}
+            {(page === "Clientes" || page === "Estoque") && <button className="button primary" onClick={() => openModal(page === "Clientes" ? "customer" : "product")}><Icon name="plus" />{page === "Clientes" ? "Novo cliente" : "Novo produto"}</button>}
           </div>
 
           {error && <div className="alert error page-alert"><span>{error}</span><button onClick={() => void loadData()}>Tentar novamente</button></div>}
