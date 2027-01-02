@@ -8,6 +8,24 @@ export async function checkLogs(db,admin,staff,product,customer){
     await db.query("select set_config('test.user_id',$1,false)",[id]);
     await db.exec("set role authenticated");
   };
+  await db.exec(await readFile(new URL("../supabase/pdv_cancellation.sql",import.meta.url),"utf8"));
+  await db.exec(await readFile(new URL("../supabase/management_report.sql",import.meta.url),"utf8"));
+  const report=async()=> (await db.query("select public.management_report(current_date-31,current_date+31) as summary")).rows[0].summary;
+  await login(staff);
+  await assert.rejects(report,{code:"42501"});
+  await login(admin);
+  const total=async k=>(await report()).rows.filter(r=>r.kind===k).reduce((s,r)=>s+Math.round(r.amount*100),0);
+  const revenue=await total("pdv"),paid=await total("out"),fixed=await total("fixed");
+  await db.exec("begin;reset role");
+  await db.query(`insert into public.finance_entries(request_id,direction,description,amount,original_amount,competence,due_date,created_by,expense_kind)
+   values(gen_random_uuid(),'payable','Aluguel',500,500,current_date,current_date,$1,'fixed')`,[admin]);
+  await db.exec("set role authenticated");
+  assert.equal(await total("fixed"),fixed+50000);
+  assert.equal(await total("out"),paid);
+  assert.equal(await total("pdv"),revenue);
+  await db.exec("rollback");
+  await assert.rejects(()=>db.query("select public.management_report(current_date,current_date+400)"));
+  await db.exec("reset role");
   const logs=async(module="",who="",action="",q="",page=0)=>(await db.query(
     "select public.admin_activity_log($1,$2,$3,null,null,$4,$5) result",[module,who,action,q,page])).rows[0].result;
   await login(staff);

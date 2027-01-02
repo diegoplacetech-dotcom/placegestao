@@ -5,6 +5,7 @@ import { FinanceData, FinanceDirection, FinanceEntry, FinanceRpc, financeToday }
 type Props = {
   direction: FinanceDirection;
   data: FinanceData;
+  operational?: boolean;
   entry: FinanceEntry | null;
   canAdjust: boolean;
   busy: boolean;
@@ -12,7 +13,7 @@ type Props = {
   onClose: () => void;
 };
 
-export function FinanceEntryForm({ direction, data, entry, canAdjust, busy, run, onClose }: Props) {
+export function FinanceEntryForm({ operational, direction, data, entry, canAdjust, busy, run, onClose }: Props) {
   const [description, setDescription] = useState(entry?.description ?? "");
   const [amount, setAmount] = useState(entry ? Number(entry.amount).toFixed(2) : "");
   const [competence, setCompetence] = useState(entry?.competence ?? financeToday());
@@ -21,10 +22,10 @@ export function FinanceEntryForm({ direction, data, entry, canAdjust, busy, run,
   const [supplier, setSupplier] = useState(entry?.supplier_id ?? "");
   const [category, setCategory] = useState(entry?.category_id ?? "");
   const [account, setAccount] = useState(entry?.bank_account_id ?? "");
-  const [expenseKind, setExpenseKind] = useState(entry?.expense_kind ?? "");
+  const [expenseKind, setExpenseKind] = useState(entry?.expense_kind ?? (operational?"fixed":""));
   const [method, setMethod] = useState(entry?.payment_method ?? "");
   const [notes, setNotes] = useState(entry?.notes ?? "");
-  const [mode, setMode] = useState<"single" | "installments" | "recurring" | "purchase">("single");
+  const [mode, setMode] = useState<"single" | "installments" | "recurring" | "purchase">(operational?"recurring":"single");
   const [frequency, setFrequency] = useState("monthly");
   const [count, setCount] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -77,14 +78,15 @@ export function FinanceEntryForm({ direction, data, entry, canAdjust, busy, run,
   }
 
   return <form className="panel nfe-form sales-payment-form" onSubmit={(event) => void submit(event)}>
-    <div className="form-section-heading"><h2>{entry ? "Editar lançamento" : "Novo lançamento"}</h2></div>
+    <div className="form-section-heading"><h2>{entry ? "Editar lançamento" : operational?"Novo custo operacional":"Novo lançamento"}</h2></div>
     <p className="field-hint">{fixedOrderAmount
       ? "O valor de parcelas de ordens de serviço não pode ser alterado no financeiro."
       : "Valores de vendas e ordens de serviço são preservados na origem; alterações financeiras exigem motivo."}</p>
+    {operational&&!entry&&<p>Geração recorrente em Contas a pagar. Informe a quantidade, a data final ou até quando gerar os títulos. Confira se já existem antes de confirmar.</p>}
     {validation && <div className="alert error" role="alert">{validation}</div>}
     <fieldset className="purchase-fields" disabled={busy}>
       <div className="customer-grid">
-        {!entry && <label>Forma de lançamento<select value={mode} onChange={(event) => { setMode(event.target.value as typeof mode); setReviewed(false); }}>
+        {!entry && !operational && <label>Forma de lançamento<select value={mode} onChange={(event) => { setMode(event.target.value as typeof mode); setReviewed(false); }}>
           <option value="single">Único</option><option value="installments">Parcelado</option><option value="recurring">Recorrente</option>
           {direction === "payable" && <option value="purchase">Compra registrada</option>}
         </select></label>}
@@ -103,7 +105,7 @@ export function FinanceEntryForm({ direction, data, entry, canAdjust, busy, run,
           {data.categories.filter((item) => item.direction === direction && (item.is_active || item.id === category)).map((item) => <option key={item.id} value={item.id}>{item.name}{item.is_active ? "" : " (inativa)"}</option>)}</select></label>
         <label>Conta bancária<select value={account} onChange={(event) => setAccount(event.target.value)}><option value="">Sem conta</option>
           {data.accounts.filter((item) => item.is_active || item.id === account).map((item) => <option key={item.id} value={item.id}>{item.name}{item.is_active ? "" : " (inativa)"}</option>)}</select></label>
-        {direction === "payable" && <label>Despesa<select value={expenseKind} onChange={(event) => setExpenseKind(event.target.value as typeof expenseKind)}><option value="">Não classificada</option><option value="fixed">Fixa</option><option value="variable">Variável</option></select></label>}
+        {direction === "payable" && <label>Despesa<select required={operational} value={expenseKind} onChange={(event) => setExpenseKind(event.target.value as typeof expenseKind)}><option value="">Não classificada</option><option value="fixed">Fixa</option><option value="variable">Variável</option></select></label>}
         <label>Forma de pagamento<input maxLength={60} value={method} onChange={(event) => setMethod(event.target.value)} placeholder="Ex.: Pix, boleto" /></label>
         <label className="span-2">Observações<textarea maxLength={4000} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
         {!entry && (mode === "installments" || mode === "recurring") && <>

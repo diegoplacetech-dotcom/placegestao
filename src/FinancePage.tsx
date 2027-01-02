@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FinanceLedger } from "./FinanceLedger";
+import {Management,type Jump} from "./Management";
 import { initialFilters } from "./finance-ledger";
 import type { FinanceDirection } from "./finance-ui";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -24,7 +25,8 @@ const entryStatus = (entry: FinanceEntry, today: string) => financeStatus({
   dueDate: entry.due_date, today, cancelled: Boolean(entry.cancelled_at),
 });
 
-export function Finance({ initialDirection, supabase, userId, role, refreshAppData }: {
+export function Finance({ initialJump, initialDirection, supabase, userId, role, refreshAppData }: {
+  initialJump?:Jump;
   initialDirection: FinanceDirection;
   supabase: SupabaseClient; userId: string; role: string; refreshAppData: () => Promise<void>;
 }) {
@@ -34,9 +36,9 @@ export function Finance({ initialDirection, supabase, userId, role, refreshAppDa
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [tab,setTab] = useState<"entries" | "category" | "cost_center" | "bank_account">("entries");
+  const [tab,setTab] = useState<"entries" | "category" | "cost_center" | "bank_account" | "costs" | "flow" | "dre">(initialJump?.costs && role==="admin"?"costs":"entries");
   const [direction,setDirection] = useState<FinanceDirection>(initialDirection);
-  const [filters,setFilters] = useState(initialFilters);
+  const [filters,setFilters] = useState<typeof initialFilters>({...initialFilters,from:initialJump?.from??"",to:initialJump?.to??"",status:initialJump?.late?"overdue":initialJump?.from?"open":"all"});
   const [selectedId, setSelectedId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState("");
@@ -162,8 +164,12 @@ export function Finance({ initialDirection, supabase, userId, role, refreshAppDa
 
   const selected = data.entries.find((entry) => entry.id === selectedId);
   const editing = data.entries.find((entry) => entry.id === editingId) ?? null;
+  const operational=tab==="costs" && (role==="admin"||role==="finance");
+  const recurring=new Set(data.series.filter(s=>s.series_type==="recurring").map(s=>s.id));
+  const costEntries=data.entries.filter(e=>e.source_type==="manual" && e.direction==="payable" &&
+    (e.expense_kind==="fixed" || (e.expense_kind==="variable" && recurring.has(e.series_id??""))));
   function openTab(next: typeof tab, side=direction) {
-    if(side!==direction) setFilters(initialFilters);
+    if(side!==direction||next!==tab) setFilters(initialFilters);
     setDirection(side); setTab(next); setSelectedId(""); setEditingId(""); setFormOpen(false);
   }
 
@@ -190,6 +196,8 @@ export function Finance({ initialDirection, supabase, userId, role, refreshAppDa
         aria-pressed={tab==="entries" && direction===side} onClick={()=>openTab("entries",side)}>
         {side==="payable"?"Contas a pagar":"Contas a receber"}
       </button>)}
+      {(role==="admin"||role==="finance")&&<button disabled={busy} aria-pressed={operational} onClick={()=>openTab("costs","payable")}>Custos operacionais</button>}
+      {role==="admin"&&(["flow","dre"] as const).map(k=><button key={k} disabled={busy} aria-pressed={tab===k} onClick={()=>openTab(k)}>{k==="flow"?"Fluxo de caixa":"DRE gerencial"}</button>)}
       {([["cost_center","Centros de custo"],["category","Plano de contas"],["bank_account","Contas bancárias"]] as const)
         .map(([key,label])=><button key={key} disabled={busy} aria-pressed={tab===key} onClick={()=>openTab(key)}>{label}</button>)}
     </nav>
@@ -197,10 +205,16 @@ export function Finance({ initialDirection, supabase, userId, role, refreshAppDa
     {!loading && !loaded && <button className="button secondary" type="button" onClick={() => void load()}>Tentar carregar novamente</button>}
     {loaded && tab === "bank_account" && <FinanceBanks admin={role==="admin"} supabase={supabase} disabled={busy || pending || loading} reload={load} setBusy={setBusy} />}
     {loaded && (tab === "category" || tab === "cost_center") && <FinanceDictionaries key={tab} kind={tab} data={data} busy={busy || pending} run={run} />}
-    {loaded && tab === "entries" && (formOpen ? <FinanceEntryForm direction={direction} key={editingId || "new"} data={data} entry={editing} canAdjust={canAdjust} busy={busy || pending} run={run} onClose={() => { setFormOpen(false); setEditingId(""); }} />
+    {role==="admin"&&(tab==="flow"||tab==="dre")&&<Management client={supabase} mode={tab} jump={j=>openTab(j.costs?"costs":"entries",j.side)}/>}
+    {operational&&!formOpen&&!selected&&<section className="panel data-panel"><h3>Custos operacionais</h3>
+      <p>Despesas fixas e variáveis recorrentes já incluídas em Contas a pagar. Cada vencimento é um único título. Edite a ocorrência para ajustar a fatura real.</p>
+      <button className="button secondary" disabled={busy} onClick={()=>openTab("entries","payable")}>Classificar conta existente</button>
+      <p className="field-hint">Abra o título manual e edite o campo Despesa. Variáveis avulsas entram na margem de contribuição.</p>
+    </section>}
+    {loaded && (tab === "entries" || operational) && (formOpen ? <FinanceEntryForm operational={operational} direction={direction} key={editingId || "new"} data={data} entry={editing} canAdjust={canAdjust} busy={busy || pending} run={run} onClose={() => { setFormOpen(false); setEditingId(""); }} />
       : selected ? <FinanceEntryDetails key={selected.id} supabase={supabase} userId={userId} data={data} entry={selected} canAdjust={canAdjust} busy={busy || pending} run={run} setError={setError}
         onEdit={() => { setEditingId(selected.id); setFormOpen(true); }} onClose={() => setSelectedId("")} />
-        : <FinanceLedger data={data} today={today} direction={direction} filters={filters} setFilters={setFilters}
+        : <FinanceLedger operational={operational} data={operational?{...data,entries:costEntries}:data} today={today} direction={direction} filters={filters} setFilters={setFilters}
             disabled={loading || busy || pending} open={setSelectedId} reload={()=>void load()}
             create={()=>{setEditingId(""); setFormOpen(true);}} />)}
   </div>;

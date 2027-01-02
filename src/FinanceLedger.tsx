@@ -5,8 +5,8 @@ import "./finance-ledger.css";
 
 const sources:Record<string,string>={manual:"Manual",purchase:"Compra",sale_payment:"Venda",sale_receivable:"Parcela de venda",work_order_payment:"Ordem de serviço"};
 const dateLabel=(date:string)=>date.split("-").reverse().join("/");
-export function FinanceLedger({data,today,direction,filters,setFilters,disabled,open,reload,create}:{
-  data:FinanceData;today:string;direction:FinanceDirection;filters:LedgerFilters;
+export function FinanceLedger({operational,data,today,direction,filters,setFilters,disabled,open,reload,create}:{
+  operational?:boolean;data:FinanceData;today:string;direction:FinanceDirection;filters:LedgerFilters;
   setFilters:(filters:LedgerFilters)=>void;disabled:boolean;open:(id:string)=>void;reload:()=>void;create:()=>void;
 }) {
   const pay=direction==="payable";
@@ -36,7 +36,7 @@ export function FinanceLedger({data,today,direction,filters,setFilters,disabled,
       <div className="panel-heading">
         <div><h2>Contas a {pay?"pagar":"receber"}</h2><p>Os cartões mostram os saldos dos filtros de pesquisa. Selecione um para ver os títulos.</p></div>
         <div className="purchase-actions"><button className="text-button" disabled={disabled} onClick={reload}>Atualizar</button>
-          <button className="button primary" disabled={disabled} onClick={create}>+ Nova conta a {pay?"pagar":"receber"}</button></div>
+          <button className="button primary" disabled={disabled} onClick={create}>+ {operational?"Novo custo operacional":pay?"Nova conta a pagar":"Nova conta a receber"}</button></div>
       </div>
       <div className="finance-filters ledger-filter">
         <label>Pesquisar<input type="search" placeholder="Nome, CPF/CNPJ, telefone, descrição, nota…" value={filters.query} onChange={e=>update({query:e.target.value})}/></label>
