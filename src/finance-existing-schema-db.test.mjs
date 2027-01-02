@@ -333,6 +333,8 @@ test("finance drafts preserve real sales and work-order migrations and their per
     assert.equal((await db.query(`select sum(e.amount)::int as amount from public.finance_entries e
       join public.purchase_receipts r on r.id=e.source_id where r.request_id=$1`,[singleId])).rows[0].amount,4);
 
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL("../supabase/work_order_billing_indicator.sql",import.meta.url),"utf8"));
     const prepaid = crypto.randomUUID();
     await db.exec("reset role");
     await db.query("select set_config('test.user_id',$1,false)", [admin]);
@@ -343,9 +345,20 @@ test("finance drafts preserve real sales and work-order migrations and their per
     await db.exec("set role authenticated");
     const paidOn = async () => (await db.query("select public.work_order_paid_on($1)::text as d", [prepaid])).rows[0].d;
     const advance = amount => db.query("select public.create_work_order_payment($1,$2,'pix',1,null,'Antecipado')",[prepaid,amount]);
+    const billedIndicator = async () => (await db.query("select public.os_faturada(o) as billed from public.work_orders o where o.id=$1",[prepaid])).rows[0].billed;
+    await db.exec("begin");
+    await db.query("select public.create_work_order_payment($1,40,'boleto',1,current_date,null)",[prepaid]);
+    await db.query("update public.work_orders set status='completed',completion_description='Reparo',final_tests='OK',warranty_months=3 where id=$1",[prepaid]);
+    assert.equal(await billedIndicator(),false);
+    await db.query("select public.create_work_order_payment($1,60,'boleto',1,current_date,null)",[prepaid]);
+    assert.equal(await billedIndicator(),true);
+    assert.equal(await paidOn(),null);
+    await db.exec("rollback");
     await advance(40);
+    assert.equal(await billedIndicator(),false);
     assert.equal(await paidOn(),null);
     await advance(60);
+    assert.equal(await billedIndicator(),false);
     const today = (await db.query("select current_date::text as d")).rows[0].d;
     assert.equal(await paidOn(),today);
     await assert.rejects(advance(100));
@@ -355,6 +368,7 @@ test("finance drafts preserve real sales and work-order migrations and their per
     await db.exec("set role authenticated");
     assert.equal(await paidOn(),today);
     await db.query(`update public.work_orders set status='completed',completion_description='Reparo',final_tests='OK',warranty_months=3 where id=$1`,[prepaid]);
+    assert.equal(await billedIndicator(),true);
     await db.exec("reset role");
     assert.equal((await db.query("select status from public.work_orders where id=$1",[prepaid])).rows[0].status,"completed");
     assert.equal((await db.query(`select count(*)::int as n from public.finance_entries e

@@ -33,6 +33,7 @@ type CustomerAuthorizations = {
   icloud_status?: ICloudStatus;
 };
 type WorkOrder = {
+  os_faturada?: boolean;
   id: string;
   os_number: number;
   customer_id: string;
@@ -160,7 +161,7 @@ type CreateDraft = {
   icloud_status: ICloudStatus;
 };
 
-const orderColumns = "id,os_number,customer_id,customer_name,customer_phone,device_type,brand,model,color,imei,serial_number,reported_issue,accessories,physical_condition,internal_notes,customer_authorizations,technician_id,priority,status,due_at,diagnosis,procedures,repair_started_at,repair_finished_at,no_repair_diagnosis,no_repair_tests,no_repair_reason,no_repair_conclusion,completion_description,final_tests,warranty_months,completed_at,estimate_status,estimate_authorized_by,estimate_authorized_at,financial_status,delivery_status,delivered_at,delivered_to,delivery_signature,delivery_accessories,return_of_order_id,created_by,created_at,updated_at";
+const orderColumns = "id,os_faturada,os_number,customer_id,customer_name,customer_phone,device_type,brand,model,color,imei,serial_number,reported_issue,accessories,physical_condition,internal_notes,customer_authorizations,technician_id,priority,status,due_at,diagnosis,procedures,repair_started_at,repair_finished_at,no_repair_diagnosis,no_repair_tests,no_repair_reason,no_repair_conclusion,completion_description,final_tests,warranty_months,completed_at,estimate_status,estimate_authorized_by,estimate_authorized_at,financial_status,delivery_status,delivered_at,delivered_to,delivery_signature,delivery_accessories,return_of_order_id,created_by,created_at,updated_at";
 export const statusNames: Record<WorkOrderStatus, string> = {
   pending: "Pendente",
   parts_requested: "Peças solicitadas",
@@ -168,6 +169,21 @@ export const statusNames: Record<WorkOrderStatus, string> = {
   no_repair: "Sem reparo",
   completed: "Finalizado",
 };
+function statusTone(order: WorkOrder) {
+  return order.status === "completed" && order.os_faturada ? "billed" : order.status;
+}
+
+function StatusDot({tone}: {tone: WorkOrderStatus | "billed"}) {
+  return <i aria-hidden="true" className={`os-dot ${tone}`} />;
+}
+
+function StatusBadge({order}: {order: WorkOrder}) {
+  const tone = statusTone(order);
+  return <span className={`status-pill ${tone}`}><StatusDot tone={tone} />
+    {tone === "billed" ? "Finalizado e faturado" : statusNames[order.status]}
+  </span>;
+}
+
 const priorityNames: Record<Priority, string> = {
   low: "Baixa",
   normal: "Normal",
@@ -1119,7 +1135,7 @@ export function WorkOrders({
         <strong className="work-order-card-customer">{order.customer_name}</strong>
         <span className="work-order-card-device">{[order.device_type, order.brand, order.model].filter(Boolean).join(" · ")}</span>
         <span className="work-order-card-issue">{order.reported_issue}</span>
-        <span className="work-order-card-bottom"><span className={`status-pill ${order.status}`}>{statusNames[order.status]}</span><span>{order.due_at ? dateTime(order.due_at) : "Sem prazo"}</span></span>
+        <span className="work-order-card-bottom"><StatusBadge order={order} /><span>{order.due_at ? dateTime(order.due_at) : "Sem prazo"}</span></span>
       </button>
     );
   }
@@ -1159,7 +1175,7 @@ export function WorkOrders({
           <div className="work-order-detail-body">
             {activeTab === "overview" && <div className="work-order-overview">
               <div className="work-order-facts">
-                <div><small>Status técnico</small><span className={`status-pill ${selectedOrder.status}`}>{statusNames[selectedOrder.status]}</span></div>
+                <div><small>Status técnico</small><StatusBadge order={selectedOrder} /></div>
                 <div><small>Entrega</small><strong>{selectedOrder.delivery_status === "in_service" ? "Em assistência" : selectedOrder.delivery_status === "pickup_ready" ? "Aguardando retirada" : "Entregue"}</strong></div>
                 <div><small>Prioridade</small><span className={`priority-pill ${selectedOrder.priority}`}>{priorityNames[selectedOrder.priority]}</span></div>
                 <div><small>Prazo</small><strong className={selectedOrder.due_at && new Date(selectedOrder.due_at) < new Date() && !["completed", "no_repair"].includes(selectedOrder.status) ? "work-order-overdue" : ""}>{dateTime(selectedOrder.due_at)}</strong></div>
@@ -1516,7 +1532,7 @@ export function WorkOrders({
       ) : (
         <>
           <div className="work-order-kpis">
-            {statuses.map((status) => <button type="button" className={`work-order-kpi status-kpi ${status}`} key={status} onClick={() => { setStatusFilter(statusFilter === status ? "all" : status); setPickupOnly(false); setOverdueOnly(false); }}><small>{statusNames[status]}</small><strong>{dashboard.status_counts[status] ?? 0}</strong></button>)}
+            {statuses.map((status) => <button type="button" className={`work-order-kpi status-kpi ${status}`} key={status} onClick={() => { setStatusFilter(statusFilter === status ? "all" : status); setPickupOnly(false); setOverdueOnly(false); }}><small><StatusDot tone={status} />{statusNames[status]}</small><strong>{dashboard.status_counts[status] ?? 0}</strong></button>)}
             <button type="button" className="work-order-kpi overdue-kpi" onClick={() => { setOverdueOnly(!overdueOnly); setStatusFilter("all"); setPickupOnly(false); }}><small>Atrasadas</small><strong>{dashboard.overdue}</strong></button>
             <button type="button" className="work-order-kpi urgent-kpi" onClick={() => { setPriorityFilter(priorityFilter === "urgent" ? "all" : "urgent"); setOverdueOnly(false); setPickupOnly(false); }}><small>Urgentes</small><strong>{dashboard.urgent}</strong></button>
             <button type="button" className="work-order-kpi pickup-kpi" onClick={() => { setPickupOnly(!pickupOnly); setStatusFilter("all"); setOverdueOnly(false); }}><small>Aguardando retirada</small><strong>{dashboard.waiting_pickup}</strong></button>
@@ -1548,7 +1564,7 @@ export function WorkOrders({
               <div className="work-order-view-switch"><button type="button" className={view === "table" ? "active" : ""} onClick={() => setView("table")}>Tabela</button><button type="button" className={view === "kanban" ? "active" : ""} onClick={() => setView("kanban")}>Kanban</button></div>
             </div>
             {ordersLoading ? <div className="loading-inline">Carregando ordens de serviço…</div> : !filteredOrders.length ? <div className="empty-state"><h3>Nenhuma OS encontrada</h3><p>Cadastre uma ordem ou ajuste os filtros.</p></div> : view === "kanban" ? (
-              <div className="work-order-kanban">{statuses.map((status) => <section key={status}><h3>{statusNames[status]} <span>{filteredOrders.filter((order) => order.status === status).length}</span></h3>{filteredOrders.filter((order) => order.status === status).map(displayOrder)}</section>)}</div>
+              <div className="work-order-kanban">{statuses.map((status) => <section key={status}><h3><b><StatusDot tone={status} />{statusNames[status]}</b> <span>{filteredOrders.filter((order) => order.status === status).length}</span></h3>{filteredOrders.filter((order) => order.status === status).map(displayOrder)}</section>)}</div>
             ) : <div className="table-wrap"><table className="work-order-table"><thead><tr><th>OS / ENTRADA</th><th>CLIENTE</th><th>EQUIPAMENTO / DEFEITO</th><th>TÉCNICO</th><th>PRIORIDADE</th><th>STATUS</th><th>PRAZO</th><th>VALOR</th><th></th></tr></thead><tbody>
               {filteredOrders.map((order) => {
                 const overdue = Boolean(order.due_at && new Date(order.due_at) < new Date() && !["completed", "no_repair"].includes(order.status));
@@ -1556,10 +1572,10 @@ export function WorkOrders({
                 return <tr key={order.id} className={overdue ? "is-overdue" : ""} onClick={() => void loadOrder(order.id)}>
                   <td><strong>#{order.os_number}</strong><small>{dateTime(order.created_at)}</small></td><td><strong>{order.customer_name}</strong><small>{order.customer_phone}</small></td>
                   <td><strong>{[order.device_type, order.brand, order.model].filter(Boolean).join(" · ")}</strong><small>{order.reported_issue}</small></td><td>{technician}</td>
-                  <td><span className={`priority-pill ${order.priority}`}>{priorityNames[order.priority]}</span></td><td><select aria-label={`Status da OS ${order.os_number}`} value={order.status} disabled={!canEdit || saving} onClick={(event) => event.stopPropagation()} onChange={async (event) => {
+                  <td><span className={`priority-pill ${order.priority}`}>{priorityNames[order.priority]}</span></td><td><div className="os-status-select"><StatusDot tone={statusTone(order)} /><select aria-label={`Status da OS ${order.os_number}`} value={order.status} disabled={!canEdit || saving} onClick={(event) => event.stopPropagation()} onChange={async (event) => {
                     const status = event.target.value as WorkOrderStatus;
                     if (status === "completed" && !await confirmCompletion(order)) return;
-                    void supabase.from("work_orders").update(status === "completed" ? { status, delivery_status: "pickup_ready" } : { status }).eq("id", order.id).then(({ error: updateError }) => updateError ? showError(`Não foi possível alterar o status: ${updateError.message}`) : void refresh()); }}><option value="pending">Pendente</option><option value="parts_requested">Peças solicitadas</option><option value="repair_started">Reparo iniciado</option><option value="no_repair">Sem reparo</option><option value="completed">Finalizado</option></select></td>
+                    void supabase.from("work_orders").update(status === "completed" ? { status, delivery_status: "pickup_ready" } : { status }).eq("id", order.id).then(({ error: updateError }) => updateError ? showError(`Não foi possível alterar o status: ${updateError.message}`) : void refresh()); }}><option value="pending">Pendente</option><option value="parts_requested">Peças solicitadas</option><option value="repair_started">Reparo iniciado</option><option value="no_repair">Sem reparo</option><option value="completed">{statusTone(order)==="billed"?"Finalizado e faturado":"Finalizado"}</option></select></div></td>
                   <td className={overdue ? "work-order-overdue" : ""}>{dateTime(order.due_at)}</td><td>{dashboard.order_totals[order.id] === undefined ? "—" : brl(dashboard.order_totals[order.id])}</td><td><button className="text-button" type="button" onClick={(event) => { event.stopPropagation(); void loadOrder(order.id); }}>Abrir</button></td>
                 </tr>;
               })}

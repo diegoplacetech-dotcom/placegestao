@@ -13,11 +13,21 @@
 button.work-order-kpi{cursor:pointer}
 .work-order-kpi small{font-size:10px}
 .work-order-kpi strong{color:var(--ink);font:700 19px Manrope,sans-serif}
-.work-order-kpi.status-kpi.pending{border-top:3px solid #e8c34f}
-.work-order-kpi.status-kpi.parts_requested{border-top:3px solid var(--ink)}
-.work-order-kpi.status-kpi.repair_started{border-top:3px solid var(--focus)}
-.work-order-kpi.status-kpi.no_repair{border-top:3px solid #df6464}
-.work-order-kpi.status-kpi.completed{border-top:3px solid #48ac77}
+.os-dot,.work-order-kpi.status-kpi{--os-color:#64748b}
+.os-dot.pending,.work-order-kpi.status-kpi.pending{--os-color:#dc2626}
+.os-dot.parts_requested,.work-order-kpi.status-kpi.parts_requested{--os-color:#d97706}
+.os-dot.repair_started,.work-order-kpi.status-kpi.repair_started{--os-color:#2563eb}
+.os-dot.completed,.work-order-kpi.status-kpi.completed{--os-color:#15803d}
+.os-dot.billed{--os-color:#000}
+.os-dot{display:inline-block;vertical-align:middle;width:10px;height:10px;border-radius:50%;background:var(--os-color);flex:none;margin-right:6px}
+.work-order-kpi.status-kpi{border-top:3px solid var(--os-color)}
+.os-status-select{display:flex;align-items:center;min-width:155px}
+.os-status-select select{flex:1;min-width:0}
+.work-order-card-bottom{flex-wrap:wrap}
+
+
+
+
 .work-order-kpi.overdue-kpi{border-top:3px solid #dd6464}
 .work-order-kpi.urgent-kpi{border-top:3px solid #e28b37}
 .work-order-kpi.pickup-kpi{border-top:3px solid #49a578}
@@ -41,10 +51,12 @@ button.work-order-kpi{cursor:pointer}
 .priority-pill.normal{background:#eee;color:#444}
 .priority-pill.high{background:#fff3e5;color:#bd7625}
 .priority-pill.urgent{background:#fff0f0;color:#bd4d50}
-.status-pill.pending{background:#fff7df;color:#a27b14}
-.status-pill.parts_requested{background:#343434;color:white}
-.status-pill.repair_started{background:var(--tint);color:var(--accent-text)}
-.status-pill.no_repair{background:#fff0f0;color:#bd4d50}
+.status-pill.pending{background:#fef2f2;color:#991b1b}
+.status-pill.billed{background:#ededed;color:#111}
+.work-order-card-bottom .status-pill{white-space:normal}
+.status-pill.parts_requested{background:#fffbeb;color:#92400e}
+.status-pill.repair_started{background:#eff6ff;color:#1e40af}
+.status-pill.no_repair{background:#f1f5f9;color:#475569}
 .status-pill.completed{background:#edf8f1;color:#31845d}
 .work-order-kanban{display:grid;grid-template-columns:repeat(5,minmax(220px,1fr));gap:10px;padding:14px;overflow-x:auto;align-items:start}
 .work-order-kanban>section{min-height:220px;padding:10px;border-radius:8px;background:#fff}
