@@ -41,7 +41,7 @@ declare global {
   }
 }
 
-type Page = "Visão geral" | "Clientes" | "Fornecedores" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Compras" | "Financeiro" | "Equipe" | "PDV" | "NF-e" | "Logs" | "Configurações";
+type Page = "Visão geral" | "Clientes" | "Fornecedores" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Compras" | "Financeiro" | "Equipe" | "PDV" | "NF-e" | "Mactec" | "Logs" | "Configurações";
 type PaymentMethod = "cash" | "pix" | "debit_card" | "credit_card" | "boleto" | "store_credit";
 type CustomerDraftField = Exclude<keyof CustomerDraft, "customer_type">;
 type CustomerDraft = {
@@ -125,7 +125,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Estoque", "Serviços", "Ordens de Serviço", "Compras", "Financeiro", "PDV", "NF-e", "Equipe", "Logs", "Configurações"];
+const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Estoque", "Serviços", "Ordens de Serviço", "Compras", "Financeiro", "PDV", "NF-e", "Equipe", "Mactec", "Logs", "Configurações"];
 const paymentMethods: Array<{ value: PaymentMethod; label: string }> = [
   { value: "cash", label: "Dinheiro" },
   { value: "pix", label: "Pix" },
@@ -174,6 +174,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function Icon({ name }: { name: string }) {
   const paths: Record<string, string> = {
+    mactec: "M3 20V4l9 10 9-10v16",
     home: "M3 10.5 12 3l9 7.5M5 9v11h14V9M9 20v-6h6v6",
     people: "M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm6-7.9a4 4 0 0 1 0 7.8M20 21v-2a4 4 0 0 0-3-3.87",
     box: "m12 3 9 5-9 5-9-5 9-5Zm-9 5v9l9 5 9-5V8m-9 5v9",
@@ -1071,7 +1072,7 @@ function ManagementApp() {
   const financeRole = team.find((member) => member.id === session.user.id)?.role ?? "staff";
   const canEditProduct = ["admin", "manager"].includes(financeRole);
   const financeEnabled = import.meta.env.VITE_FINANCE_DRAFT === "true" && ["admin", "manager", "finance"].includes(financeRole);
-  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Fornecedores: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Compras: "cart", Financeiro: "receipt", Equipe: "team", PDV: "cart", "NF-e": "receipt", Logs: "receipt", Configurações: "settings" };
+  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Fornecedores: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Compras: "cart", Financeiro: "receipt", Equipe: "team", Mactec: "mactec", PDV: "cart", "NF-e": "receipt", Logs: "receipt", Configurações: "settings" };
   const pageDescription: Record<Page, string> = {
     "Visão geral": financeRole === "technician" ? "Acompanhe suas ordens e os serviços que aguardam um técnico." :
       financeRole === "finance" ? "Confira saldos e vencimentos." : "Acompanhe os números e a rotina da sua loja.",
@@ -1083,6 +1084,7 @@ function ManagementApp() {
     Compras: "Revise notas de compra e registre entradas no estoque.",
     Financeiro: "Acompanhe contas, baixas e compromissos financeiros.",
     Equipe: "Veja quem faz parte da sua operação.",
+    Mactec: "Sistema Mactec",
     Logs: "Consulte as alterações registradas em cada módulo do sistema.",
     PDV: "Registre vendas, escolha o documento e acompanhe os recebimentos.",
     "NF-e": "Prepare rascunhos de vendas e devoluções, sem emissão fiscal.",
@@ -1307,6 +1309,10 @@ function ManagementApp() {
                 refresh={()=>loadData(true)} printSale={printSale} paymentLabel={paymentStatusName} fiscalLabel={nfceStatusName} />
             : salesCheckout())}
           {page === "NF-e" && <NfeDrafts supabase={supabase} customers={customers} products={products} />}
+          {page === "Mactec" && <section className="panel data-panel">
+            <div className="panel-heading"><div><h2>Mactec em preparação</h2>
+              <p>O sistema estará disponível aqui após a importação.</p></div></div>
+          </section>}
           {page === "Logs" && financeRole === "admin" && <AdminLogs client={supabase} />}
           {page === "Fornecedores" && <>
             <Suppliers supabase={supabase} />
