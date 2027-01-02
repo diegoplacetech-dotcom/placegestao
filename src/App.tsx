@@ -17,6 +17,7 @@ import { ProductImageEditor, ProductImagePicker, ProductThumbnail, useProductIma
 import { saveProductImage, validateProductImage } from "./product-image";
 import { CustomerKind, documentDigits, formatTaxId, hasValidCustomerDocument, isValidCnpj, isValidCpf, normalizeTaxId } from "./customer-document";
 import { SaleHistory } from "./SaleHistory";
+import { AdminLogs } from "./AdminLogs";
 import { CreateTeamUser, PasswordSetup, pendingPasswordRole } from "./TeamAccess";
 import { formatPostalCode, lookupPostalCode, PostalAddress } from "./postal-code";
 import { CustomerSearchField, matchesCustomer } from "./customer-search";
@@ -39,7 +40,7 @@ declare global {
   }
 }
 
-type Page = "Visão geral" | "Clientes" | "Fornecedores" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Compras" | "Financeiro" | "Equipe" | "PDV" | "NF-e" | "Configurações";
+type Page = "Visão geral" | "Clientes" | "Fornecedores" | "Ordens de Serviço" | "Serviços" | "Estoque" | "Compras" | "Financeiro" | "Equipe" | "PDV" | "NF-e" | "Logs" | "Configurações";
 type PaymentMethod = "cash" | "pix" | "debit_card" | "credit_card" | "boleto" | "store_credit";
 type CustomerDraftField = Exclude<keyof CustomerDraft, "customer_type">;
 type CustomerDraft = {
@@ -123,7 +124,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Estoque", "Serviços", "Compras", "Financeiro", "PDV", "NF-e", "Equipe", "Configurações"];
+const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Estoque", "Serviços", "Compras", "Financeiro", "PDV", "NF-e", "Equipe", "Logs", "Configurações"];
 const paymentMethods: Array<{ value: PaymentMethod; label: string }> = [
   { value: "cash", label: "Dinheiro" },
   { value: "pix", label: "Pix" },
@@ -1068,7 +1069,7 @@ function ManagementApp() {
   const financeRole = team.find((member) => member.id === session.user.id)?.role ?? "staff";
   const canEditProduct = ["admin", "manager"].includes(financeRole);
   const financeEnabled = import.meta.env.VITE_FINANCE_DRAFT === "true" && ["admin", "manager", "finance"].includes(financeRole);
-  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Fornecedores: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Compras: "cart", Financeiro: "receipt", Equipe: "team", PDV: "cart", "NF-e": "receipt", Configurações: "settings" };
+  const pageIcon: Record<Page, string> = { "Visão geral": "home", Clientes: "people", Fornecedores: "people", "Ordens de Serviço": "service", Serviços: "service", Estoque: "box", Compras: "cart", Financeiro: "receipt", Equipe: "team", PDV: "cart", "NF-e": "receipt", Logs: "receipt", Configurações: "settings" };
   const pageDescription: Record<Page, string> = {
     "Visão geral": financeRole === "technician" ? "Acompanhe suas ordens e os serviços que aguardam um técnico." :
       financeRole === "finance" ? "Confira saldos e vencimentos." : "Acompanhe os números e a rotina da sua loja.",
@@ -1080,6 +1081,7 @@ function ManagementApp() {
     Compras: "Revise notas de compra e registre entradas no estoque.",
     Financeiro: "Acompanhe contas, baixas e compromissos financeiros.",
     Equipe: "Veja quem faz parte da sua operação.",
+    Logs: "Consulte as alterações registradas em cada módulo do sistema.",
     PDV: "Registre vendas, escolha o documento e acompanhe os recebimentos.",
     "NF-e": "Prepare rascunhos de vendas e devoluções, sem emissão fiscal.",
     Configurações: "Centralize as futuras configurações dos módulos da loja.",
@@ -1264,7 +1266,7 @@ function ManagementApp() {
         </picture>
         <div className="sidebar-label">MENU PRINCIPAL</div>
         <nav className="nav-list" aria-label="Menu principal">
-          {pages.filter((item) => item !== "Financeiro" || financeEnabled).map((item) => (
+          {pages.filter((item) => (item !== "Financeiro" || financeEnabled) && (item !== "Logs" || financeRole === "admin")).map((item) => (
             <button key={item} className={`nav-item ${page === item ? "active" : ""}`} aria-label={item} title={item} onClick={() => { setPage(item); setQuery(""); }}>
               <Icon name={pageIcon[item]} /><span>{item}</span>
               {item === "Estoque" && lowStock.length > 0 && <span className="nav-count">{lowStock.length}</span>}
@@ -1303,6 +1305,7 @@ function ManagementApp() {
                 refresh={()=>loadData(true)} printSale={printSale} paymentLabel={paymentStatusName} fiscalLabel={nfceStatusName} />
             : salesCheckout())}
           {page === "NF-e" && <NfeDrafts supabase={supabase} customers={customers} products={products} />}
+          {page === "Logs" && financeRole === "admin" && <AdminLogs client={supabase} />}
           {page === "Fornecedores" && <>
             <Suppliers supabase={supabase} />
             {financeEnabled && <SupplierCredits supabase={supabase} team={team} manager={canEditProduct} statement refresh={() => loadData(true)} />}

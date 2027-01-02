@@ -409,6 +409,7 @@ test("finance drafts preserve real sales and work-order migrations and their per
     assert.equal((await db.query("select public.catalog_image_visible($1) as ok",[galleryPath])).rows[0].ok,false);
     assert.equal((await db.query("select public.catalog_is_preorder($1,1) as ok",[product])).rows[0].ok,null);
     assert.equal((await db.query("select name from storage.objects")).rows.length,0);
+    await (await import("./admin-logs-check.mjs")).checkLogs(db,admin,staff,product,customer);
   } finally {
     await db.close();
   }

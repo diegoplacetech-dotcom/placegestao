@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+export async function checkLogs(db,admin,staff,product,customer){
+  await db.exec("reset role");
+  await db.exec(await readFile(new URL("../supabase/admin_logs.sql",import.meta.url),"utf8"));
+  const login=async id=>{
+    await db.exec("reset role");
+    await db.query("select set_config('test.user_id',$1,false)",[id]);
+    await db.exec("set role authenticated");
+  };
+  const logs=async(module="",who="",action="",q="",page=0)=>(await db.query(
+    "select public.admin_activity_log($1,$2,$3,null,null,$4,$5) result",[module,who,action,q,page])).rows[0].result;
+  await login(staff);
+  await assert.rejects(logs(),/administradores/);
+  await assert.rejects(db.exec("select * from pt_logs.events"),/permission denied/);
+  await db.exec("reset role; set role anon");
+  await assert.rejects(logs(),/permission denied/);
+  await login(admin);
+  const old=await logs("Financeiro");
+  assert.ok(old.total>0 && old.rows.some(r=>r.legacy));
+  await db.exec("reset role");
+  await db.query("update public.customers set phone='11999998888' where id=$1",[customer]);
+  await db.query("update public.products set stock=stock+1 where id=$1",[product]);
+  await db.exec("set role authenticated");
+  const inventory=await logs("Estoque",admin,"UPDATE",product);
+  assert.equal(inventory.total,1);
+  assert.equal(inventory.rows[0].changes.stock.after,inventory.rows[0].changes.stock.before+1);
+  const clients=await logs("Clientes");
+  assert.equal(clients.rows[0].changes.phone.hidden,true);
+  assert.ok(!JSON.stringify(clients).includes("11999998888"));
+  assert.equal((await logs("Estoque",staff)).total,0);
+  await assert.rejects(db.exec("delete from pt_logs.events"),/permission denied/);
+  await db.exec("reset role;begin");
+  await db.query("update public.products set stock=stock+1 where id=$1",[product]);
+  await db.exec("rollback;set role authenticated");
+  assert.equal((await logs("Estoque",admin,"UPDATE",product)).total,1);
+  await db.exec("reset role");
+  await db.exec("begin");
+  await db.query("insert into public.services(name,price) select 'Consulta '||n,25 from generate_series(1,30) n");
+  await db.query("delete from public.services where name='Consulta 30'");
+  await db.exec("set role authenticated");
+  const page1=await logs("Serviços",admin,"INSERT","Consulta ");
+  const page2=await logs("Serviços",admin,"INSERT","Consulta ",1);
+  assert.equal(page1.total,30);
+  assert.equal(page1.rows.length,25);
+  assert.equal(page2.rows.length,5);
+  assert.equal(new Set([...page1.rows,...page2.rows].map(row=>row.id)).size,30);
+  assert.equal((await logs("Serviços",admin,"DELETE","Consulta 30")).rows[0].changes.price.before,25);
+  assert.equal((await db.query("select public.admin_activity_log(p_until=>'2000-01-01') as result")).rows[0].result.total,0);
+  await db.exec("rollback");
+}
