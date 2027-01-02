@@ -124,7 +124,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Estoque", "Serviços", "Compras", "Financeiro", "PDV", "NF-e", "Equipe", "Logs", "Configurações"];
+const pages: Page[] = ["Visão geral", "Clientes", "Fornecedores", "Estoque", "Serviços", "Ordens de Serviço", "Compras", "Financeiro", "PDV", "NF-e", "Equipe", "Logs", "Configurações"];
 const paymentMethods: Array<{ value: PaymentMethod; label: string }> = [
   { value: "cash", label: "Dinheiro" },
   { value: "pix", label: "Pix" },
